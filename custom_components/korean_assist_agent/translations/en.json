@@ -1,10 +1,20 @@
 {
   "config": {
+    "step": {
+      "user": {
+        "title": "Set up Korean Assist Agent"
+      }
+    },
     "abort": {
       "single_instance_allowed": "Korean Assist Agent is already configured."
     }
   },
   "options": {
+    "step": {
+      "init": {
+        "title": "Korean Assist Agent options"
+      }
+    },
     "error": {
       "invalid_agent": "Select an available fallback conversation agent or disable fallback."
     }
