@@ -4,9 +4,10 @@
 ![version](https://img.shields.io/badge/version-v0.3.0-blue.svg?style=for-the-badge)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Me-F16061?style=for-the-badge&logo=ko-fi)](https://ko-fi.com/plplaaa2)
 
-한국어 음성 명령을 Home Assistant의 로컬 대화 에이전트와 선택한 LLM 에이전트에 연결하는 Assist 구성요소입니다.
+**Korean Assist Agent**는 한국어 음성 명령을 로컬에서 우선 처리하는 Home Assistant Assist 대화 에이전트입니다. 로컬 처리가 실패하면 설정에 따라 선택한 LLM 에이전트에 요청을 전달할 수 있습니다.
 
-현재 Home Assistant에 설치된 기본 Intent 데이터를 사용합니다.
+- **한국어 음성 인식 교정**을 켜면 잘못 인식된 기기·영역 이름과 동작 표현의 어미·띄어쓰기를 보정합니다.
+- **자체 한국어 인텐트**와 별도 설치하는 **Assist Tools** 통합을 연동하면 알람, 에어컨 모드 설정·조회, 기기 제어 예약을 로컬 음성 명령으로 사용할 수 있습니다. [로컬 Assist 도구 설정](#로컬-assist-도구-사용)
 
 ## 설치
 
