@@ -1,9 +1,10 @@
 """Resolve Korean HVAC requests. Related files: local_tools.py, sentences/ko/climate/."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import probatio
 import yaml
@@ -12,7 +13,7 @@ from homeassistant.components.conversation import ConversationInput
 from homeassistant.core import HomeAssistant
 
 from .correction import Target
-from .local_tools import async_call_local_tool, matching_local_targets
+from .local_tools import async_call_local_tool, corrected_local_targets
 from .settings import CLIMATE_PROVIDER
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,15 +34,17 @@ def _recognize_climate(text: str):
     return recognize(text, _load_intents())
 
 
+# Apply configured correction to the target only. Related files: local_tools.py, conversation.py.
 async def async_climate_response(
-    hass: HomeAssistant, request: ConversationInput, targets: Callable[[], list[Target]]
+    hass: HomeAssistant, request: ConversationInput, targets: Callable[[], list[Target]],
+    options: Mapping[str, Any],
 ) -> str | None:
     """Call the matched tool once and leave unrelated requests to the normal agent."""
     match = await hass.async_add_executor_job(_recognize_climate, request.text)
     if match is None:
         return None
     slots = {entity.name: entity.value for entity in match.entities_list}
-    candidates = matching_local_targets(slots["target"], targets(), _CLIMATE_DOMAINS)
+    candidates = corrected_local_targets(slots["target"], targets(), _CLIMATE_DOMAINS, options)
     if not candidates:
         return None
     if len(candidates) != 1:

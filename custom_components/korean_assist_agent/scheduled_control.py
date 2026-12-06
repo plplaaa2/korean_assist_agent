@@ -2,11 +2,12 @@
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import yaml
 from hassil import Intents, TextSlotList, recognize, recognize_all
@@ -16,7 +17,7 @@ from homeassistant.util import dt as dt_util
 
 from .alarm import alarm_clock
 from .correction import Target, parse_korean_integer
-from .local_tools import async_call_local_tool, local_target_labels, matching_local_targets
+from .local_tools import async_call_local_tool, corrected_local_targets, local_target_labels
 from .settings import SCHEDULED_CONTROL_PROVIDER
 
 _LOGGER = logging.getLogger(__name__)
@@ -134,8 +135,10 @@ def _job_matches(job: dict, request: ScheduleRequest, device: Target, now: datet
     return request.day_offset is None or when.date() == now.date() + timedelta(days=request.day_offset)
 
 
+# Apply configured correction to the target only. Related files: local_tools.py, conversation.py.
 async def async_scheduled_control_response(
-    hass: HomeAssistant, request: ConversationInput, targets: Callable[[], list[Target]]
+    hass: HomeAssistant, request: ConversationInput, targets: Callable[[], list[Target]],
+    options: Mapping[str, Any],
 ) -> str | None:
     """Use the existing scheduler for the single verified device."""
     match = await hass.async_add_executor_job(_recognize_schedule, request.text)
@@ -162,7 +165,9 @@ async def async_scheduled_control_response(
     args = {}
     if parsed.operation != "List":
         domains = _COVER_DOMAINS if parsed.action in ("open_cover", "close_cover") else _POWER_DOMAINS
-        devices = matching_local_targets(parsed.target, snapshot if snapshot is not None else targets(), domains)
+        devices = corrected_local_targets(
+            parsed.target, snapshot if snapshot is not None else targets(), domains, options,
+        )
         if not devices:
             return "예약할 기기를 찾지 못했어요. 기기 이름을 확인해 주세요."
         if len(devices) != 1:
