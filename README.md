@@ -23,7 +23,7 @@
 
 ### HACS
 
-[![HACS에서 저장소 열기](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=plplaaa2&repository=smart_intent_agent)
+[![HACS에서 저장소 열기](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=plplaaa2&repository=korean_assist_agent&category=integration)
 
 HACS에서 이 저장소를 사용자 지정 통합 저장소로 추가하고 **Korean Assist Agent**를 설치한 뒤 Home Assistant를 재시작합니다. 개발 버전을 사용할 때는 HACS에서 `dev` 브랜치를 선택합니다.
 
@@ -101,7 +101,7 @@ LLM 폴백을 사용하려면 **LLM 폴백 에이전트**에서 설치된 대화
 
 버전별 변경 사항은 [변경 내역](CHANGELOG.md)에서 확인할 수 있습니다.
 
-문제는 [GitHub Issues](https://github.com/plplaaa2/smart_intent_agent/issues)에 Home Assistant 버전과 재현 방법을 포함해 알려주세요. 공유하는 로그에서 토큰과 개인 정보는 제거해 주세요.
+문제는 [GitHub Issues](https://github.com/plplaaa2/korean_assist_agent/issues)에 Home Assistant 버전과 재현 방법을 포함해 알려주세요. 공유하는 로그에서 토큰과 개인 정보는 제거해 주세요.
 
 Home Assistant의 한국어 음성 명령을 개선하려면 [공식 intents 저장소](https://github.com/OHF-Voice/intents)에 기여할 수 있습니다. 저장소를 포크한 뒤 한국어 문장과 테스트를 추가하고 검증하여 풀 리퀘스트를 보내 주세요. 자세한 절차는 [공식 기여 안내](https://github.com/OHF-Voice/intents/blob/main/CONTRIBUTING.md)를 참고하세요.
 

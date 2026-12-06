@@ -4,9 +4,9 @@
   "codeowners": ["@plplaaa2"],
   "config_flow": true,
   "dependencies": ["conversation"],
-  "documentation": "https://github.com/plplaaa2/smart_intent_agent#readme",
+  "documentation": "https://github.com/plplaaa2/korean_assist_agent#readme",
   "integration_type": "service",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/plplaaa2/smart_intent_agent/issues",
+  "issue_tracker": "https://github.com/plplaaa2/korean_assist_agent/issues",
   "version": "0.3.0"
 }
