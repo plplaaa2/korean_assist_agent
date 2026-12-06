@@ -4,28 +4,22 @@
 ![version](https://img.shields.io/badge/version-v1.0.0-blue.svg?style=for-the-badge)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Me-F16061?style=for-the-badge&logo=ko-fi)](https://ko-fi.com/plplaaa2)
 
-**Korean Assist Agent**는 한국어 음성 명령을 로컬에서 우선 처리하는 Home Assistant Assist 대화 에이전트입니다.
+**Korean Assist Agent**는 한국어 음성 명령을 자동 교정하여 Home Assistant Local Assist Agent에 전달하고 기본 대화에서 지원 안 되는 기능을 추가한 대화 에이전트입니다.
 
 ## 주요 기능
 
-- **한국어 음성 인식 교정**을 켜면 기기·영역 이름과 동작 표현의 어미·띄어쓰기를 보정합니다. 예를 들어 “서제 등”으로 인식된 이름이 “서재 등”으로 확인되면 교정한 이름으로 요청합니다.
-- **LLM 폴백**을 설정하면 로컬에서 처리하지 못한 요청을 선택한 LLM 에이전트에 전달할 수 있습니다.
+- **한국어 음성 인식 교정** 기기·영역 이름과 동작 표현의 어미·띄어쓰기를 보정합니다. 예를 들어 “서제 등”으로 인식된 이름이 “서재 등”으로 확인되면 교정한 이름으로 요청합니다.
+- **LLM 폴백** 로컬에서 처리하지 못한 요청을 선택한 LLM 에이전트에 전달할 수 있습니다.
 
-자체 한국어 인텐트는 별도로 설치하는 **Assist Tools** 통합과 연동해 다음 음성 명령을 로컬로 처리합니다. [로컬 Assist 도구 설정](#로컬-assist-도구-사용)
-
-| 기능 | 음성 명령 예시 |
-| --- | --- |
-| 알람 설정·조회·취소 | “내일 오전 7시에 알람 맞춰줘”, “알람 목록 알려줘” |
-| 에어컨 모드 변경·조회 | “거실 에어컨 냉방”, “거실 에어컨 제습 모드 있어?” |
-| 기기 제어 예약·변경·취소 | “10분 뒤에 거실 조명 꺼줘”, “거실 블라인드 닫기 예약 취소” |
+- **Local Assist Tools 지원** LLM Agent만 사용하던 **Assist Tools**를 연동해 간단한 음성 명령을 로컬로 처리합니다. [로컬 Assist 도구 설정](#로컬-assist-tools-사용)
 
 ## 설치
 
-### HACS
+### 마켓 플레이스
 
-[![HACS에서 저장소 열기](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=plplaaa2&repository=korean_assist_agent&category=integration)
+[![마켓 플레이스에서 저장소 열기](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=plplaaa2&repository=korean_assist_agent&category=integration)
 
-HACS에서 이 저장소를 사용자 지정 통합 저장소로 추가하고 **Korean Assist Agent**를 설치한 뒤 Home Assistant를 재시작합니다. 개발 버전을 사용할 때는 HACS에서 `dev` 브랜치를 선택합니다.
+마켓 플레이스에서 이 저장소를 사용자 지정 통합 저장소로 추가하고 **Korean Assist Agent**를 설치한 뒤 Home Assistant를 재시작합니다. 개발 버전을 사용할 때는 HACS에서 `dev` 브랜치를 선택합니다.
 
 ### 수동 설치
 
@@ -67,18 +61,19 @@ HACS에서 이 저장소를 사용자 지정 통합 저장소로 추가하고 **
 
 첫 로컬 요청에 앞서 켜져 있는 항목의 교정만 적용합니다. 발화에 영역이 없으면 기기명과 동작 표현만 교정 대상이 됩니다. 영역명과 기기명이 모두 미해결이면 후보 영역에서 기기 이름을 비교합니다. 로봇청소기 구역 청소는 청소할 구역과 청소기 이름을 각각 확인합니다. 교정 결과를 합친 문장이 HA 미리보기에서 같은 인텐트와 슬롯을 유지하고 대상을 확인하면 첫 요청에 사용합니다. 미리보기에서 확인할 수 없으면 원문으로 요청합니다.
 
-### 로컬 Assist 도구 사용
+### 로컬 Assist Tools 사용
+
+현재 지원 되는 Assist Tools는 아래의 HA Assist Tools 뿐입니다.
 
 > [!IMPORTANT]
-> 로컬 도구를 사용하려면 Home Assistant에 **Assist Tools** 통합을 먼저 설치하세요. 설치 방법과 제공자별 설정은 저장소에서 확인할 수 있습니다. [Assist Tools 저장소](https://github.com/plplaaa2/ha_assist_tools)
-
-설치 후 **Korean Assist Agent → 구성 → 로컬 Assist 도구**에서 사용할 제공자를 선택하세요.
+> 로컬 도구를 사용하려면 Home Assistant의 마켓플레이스의 **Assist Tools** 통합을 먼저 설치하세요. 설치 방법과 제공자별 설정은 저장소 에서 확인할 수 있습니다. [Assist Tools 저장소](https://github.com/plplaaa2/ha_assist_tools)
 
 | 제공자 | 사용 방법 | 음성 명령 예시 |
 | --- | --- | --- |
 | **Assist Alarm** | Assist 기기에 연결된 스피커를 설정한 뒤 알람을 설정·조회하거나 울림을 멈춥니다. 1~12시에는 오전·오후를 함께 말하세요. | “내일 오전 7시에 알람 맞춰줘”, “울리는 알람 꺼줘” |
 | **Assist Climate** | Assist에 노출된 에어컨의 냉방·난방·제습·송풍 모드를 변경하거나 지원 여부를 확인합니다. | “거실 에어컨 냉방”, “거실 에어컨 제습 모드 있어?” |
 | **Assist Scheduled Control** | 기기 한 대의 전원이나 커버 동작을 일회성으로 예약하고, 대기 중인 예약을 조회·변경·취소합니다. | “10분 뒤에 거실 조명 꺼줘”, “기기 예약 뭐 있어?” |
+
 
 ### LLM 옵션 사용
 
