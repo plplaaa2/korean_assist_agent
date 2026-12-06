@@ -1,0 +1,35 @@
+language: ko
+intents:
+  SmartIntentSchedulePower:
+    data:
+      - sentences:
+          - "<schedule_delay> {schedule_target:target} <schedule_power>"
+          - "{schedule_target:target}[을|를|은|는] <schedule_delay> <schedule_power>"
+  SmartIntentListScheduledPower:
+    data:
+      - sentences:
+          - "(기기 예약|제어 예약|스케줄) [뭐 ](있어|있니|있나요)"
+          - "[(기기|제어) ]예약 목록[을] (알려|보여|읽어)[[ ](줘|주세요|줄래)]"
+  SmartIntentCancelScheduledPower:
+    data:
+      - sentences:
+          - "<scheduled_job> (취소|삭제|(취소해|삭제해|지워|없애)[[ ](줘|주세요|줄래)])"
+  SmartIntentReschedulePower:
+    data:
+      - sentences:
+          - "<scheduled_job> {schedule_duration:duration}[ ](뒤|후)[로] (변경|수정|(바꿔|옮겨|변경해|미뤄)[[ ](줘|주세요|줄래)])"
+expansion_rules:
+  scheduled_job: "([<alarm_time> ]{schedule_target:target}[을|를|은|는]|{schedule_target:target}[을|를|은|는] <alarm_time>) {schedule_action:action} 예약[을]"
+  schedule_delay: "{schedule_duration:duration}[ ](뒤[에]|후[에]|있다가)"
+  schedule_power: "{schedule_action:action}[[ ](줘|주세요|줄래)]"
+lists:
+  schedule_target:
+    wildcard: true
+  schedule_duration:
+    wildcard: true
+  schedule_action:
+    values:
+      - {in: "(켜|켜기|켜 놔)", out: turn_on}
+      - {in: "(꺼|끄기|꺼 놔)", out: turn_off}
+      - {in: "(열어|열기|열어 놔)", out: open_cover}
+      - {in: "(닫아|닫기|닫아 놔)", out: close_cover}

@@ -1,0 +1,53 @@
+language: ko
+intents:
+  SmartIntentCreateAlarm:
+    data:
+      - sentences:
+          - "<alarm_time> (알람|알랑)[을] <set_alarm>"
+          - "(알람|알랑)[을] <alarm_time> <set_alarm>"
+expansion_rules:
+  alarm_time: "[{alarm_day:day} ]<alarm_clock>"
+  alarm_clock: "[{alarm_period:period} ]({alarm_hour:hour}|{alarm_spoken_hour:hour})[ ]시[ ({alarm_minute:minute}[ ]분|{alarm_half_hour:minute})][에|로|으로]"
+  set_alarm: "(설정|예약|(맞춰|설정해|등록해|예약해)[[ ](줘|주세요|줄래)])"
+lists:
+  alarm_day:
+    values:
+      - in: 오늘
+        out: 0
+      - in: 내일
+        out: 1
+      - in: 모레
+        out: 2
+  alarm_period:
+    values:
+      - in: "(오전|아침|새벽|아침 오전|오전 아침|새벽 오전|오전 새벽)"
+        out: am
+      - in: "(오후|낮|저녁|낮 오후|오후 낮|저녁 오후|오후 저녁)"
+        out: pm
+  alarm_half_hour:
+    values:
+      - {in: 반, out: 30}
+  alarm_hour:
+    range:
+      from: 0
+      to: 23
+      words: false
+  alarm_spoken_hour:
+    values:
+      - {in: 한, out: 1}
+      - {in: 두, out: 2}
+      - {in: 세, out: 3}
+      - {in: 네, out: 4}
+      - {in: 다섯, out: 5}
+      - {in: 여섯, out: 6}
+      - {in: 일곱, out: 7}
+      - {in: 여덟, out: 8}
+      - {in: 아홉, out: 9}
+      - {in: 열, out: 10}
+      - {in: 열한, out: 11}
+      - {in: 열두, out: 12}
+  alarm_minute:
+    range:
+      from: 0
+      to: 59
+      words: false

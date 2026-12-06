@@ -1,0 +1,10 @@
+language: ko
+intents:
+  SmartIntentCancelAlarm:
+    data:
+      - sentences:
+          - "<alarm_time> (알람|알랑)[을] <cancel_alarm>"
+          - "(알람|알랑)[을] <alarm_time> <cancel_alarm>"
+          - "(알람|알랑)[을] <cancel_alarm>"
+expansion_rules:
+  cancel_alarm: "[예약 ](취소|삭제|해제|(취소해|삭제해|해제해|지워|없애)[[ ](줘|주세요|줄래)])"

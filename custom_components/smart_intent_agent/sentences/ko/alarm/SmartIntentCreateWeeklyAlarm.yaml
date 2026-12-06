@@ -1,0 +1,14 @@
+language: ko
+intents:
+  SmartIntentCreateWeeklyAlarm:
+    data:
+      - sentences:
+          - "<alarm_recurrence> <alarm_clock> (알람|알랑)[을] <set_alarm>"
+          - "(알람|알랑)[을] <alarm_recurrence> <alarm_clock> <set_alarm>"
+expansion_rules:
+  alarm_recurrence: "[매주 ]{alarm_week_group:week_group}[마다|에]"
+lists:
+  alarm_week_group:
+    values:
+      - {in: 평일, out: weekdays}
+      - {in: 주말, out: weekend}

@@ -1,0 +1,22 @@
+language: ko
+intents:
+  SmartIntentSetHvacMode:
+    data:
+      - sentences:
+          - "{climate_target:target} {climate_mode:mode}[ 모드][로|으로][ <set_climate_mode>]"
+  SmartIntentCheckHvacMode:
+    data:
+      - sentences:
+          - "{climate_target:target} {climate_mode:mode}[ 모드][가|이|도] (있어|있니|있나요)"
+          - "{climate_target:target} {climate_mode:mode}[ 모드][를] 지원(해|하니|하나요)"
+expansion_rules:
+  set_climate_mode: "(설정|전환|(바꿔|전환해|설정해|맞춰|틀어|켜|해)[[ ](줘|주세요|줄래)])"
+lists:
+  climate_target:
+    wildcard: true
+  climate_mode:
+    values:
+      - {in: 냉방, out: cool}
+      - {in: 난방, out: heat}
+      - {in: 제습, out: dry}
+      - {in: 송풍, out: fan_only}

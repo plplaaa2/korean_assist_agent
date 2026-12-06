@@ -1,0 +1,12 @@
+{
+  "domain": "smart_intent_agent",
+  "name": "Korean Assist Agent",
+  "codeowners": ["@plplaaa2"],
+  "config_flow": true,
+  "dependencies": ["conversation"],
+  "documentation": "https://github.com/plplaaa2/smart_intent_agent#readme",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/plplaaa2/smart_intent_agent/issues",
+  "version": "0.3.0"
+}
