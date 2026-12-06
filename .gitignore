@@ -7,3 +7,4 @@ dist/
 *.jsonl
 AGENT.md
 AGENTS.md
+/tree.md
