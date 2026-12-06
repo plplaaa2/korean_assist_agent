@@ -81,3 +81,4 @@
 {"date":"2026-12-06","dev_version":"dev-0081","summary":"Replace the integration brand icon with a purple microphone and Korean wordmark on a yellow background."}
 {"date":"2026-12-06","dev_version":"dev-0082","summary":"Describe Korean speech recognition correction, bundled intents, and optional Assist Tools in the README introduction."}
 {"date":"2026-12-06","dev_version":"dev-0083","summary":"Add a README features section with example voice commands before installation."}
+{"date":"2026-12-06","dev_version":"dev-0084","summary":"Highlight the Assist Tools installation prerequisite and condense provider setup and voice command examples."}
