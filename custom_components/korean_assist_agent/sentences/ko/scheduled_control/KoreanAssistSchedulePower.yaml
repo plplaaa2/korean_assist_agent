@@ -1,20 +1,20 @@
 language: ko
 intents:
-  SmartIntentSchedulePower:
+  KoreanAssistSchedulePower:
     data:
       - sentences:
           - "<schedule_delay> {schedule_target:target} <schedule_power>"
           - "{schedule_target:target}[을|를|은|는] <schedule_delay> <schedule_power>"
-  SmartIntentListScheduledPower:
+  KoreanAssistListScheduledPower:
     data:
       - sentences:
           - "(기기 예약|제어 예약|스케줄) [뭐 ](있어|있니|있나요)"
           - "[(기기|제어) ]예약 목록[을] (알려|보여|읽어)[[ ](줘|주세요|줄래)]"
-  SmartIntentCancelScheduledPower:
+  KoreanAssistCancelScheduledPower:
     data:
       - sentences:
           - "<scheduled_job> (취소|삭제|(취소해|삭제해|지워|없애)[[ ](줘|주세요|줄래)])"
-  SmartIntentReschedulePower:
+  KoreanAssistReschedulePower:
     data:
       - sentences:
           - "<scheduled_job> {schedule_duration:duration}[ ](뒤|후)[로] (변경|수정|(바꿔|옮겨|변경해|미뤄)[[ ](줘|주세요|줄래)])"

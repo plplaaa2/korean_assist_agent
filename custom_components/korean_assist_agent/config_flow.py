@@ -62,7 +62,7 @@ _LOCAL_TOOLS_SECTION = "로컬 Assist 도구"
 _LOCAL_PROVIDERS_FIELD = "도구 제공자"
 
 
-class KoreanIntentConfigFlow(ConfigFlow, domain="smart_intent_agent"):
+class KoreanAssistConfigFlow(ConfigFlow, domain="korean_assist_agent"):
     """Create the local agent without credentials."""
 
     VERSION = 1

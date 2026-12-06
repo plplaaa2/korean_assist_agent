@@ -1,6 +1,6 @@
 language: ko
 intents:
-  SmartIntentStopAlarm:
+  KoreanAssistStopAlarm:
     data:
       - sentences:
           - "[지금 ]울리는 알람[을] (꺼|멈춰|정지해)[[ ](줘|주세요|줄래)]"

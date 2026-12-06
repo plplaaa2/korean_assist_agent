@@ -18,7 +18,7 @@ HACS에서 이 저장소를 사용자 지정 통합 저장소로 추가하고 **
 
 ### 수동 설치
 
-`custom_components/smart_intent_agent` 폴더 전체를 Home Assistant의 `config/custom_components/`에 복사하고 재시작합니다.
+`custom_components/korean_assist_agent` 폴더 전체를 Home Assistant의 `config/custom_components/`에 복사하고 재시작합니다.
 
 ## 설정
 
@@ -80,7 +80,7 @@ LLM 폴백을 사용하려면 **LLM 폴백 에이전트**에서 설치된 대화
 
 ### 상세 디버그 사용
 
-**상세 디버그**를 켜면 Assist 실행 기록의 `intent_output.response.speech.plain.extra_data.smart_intent_agent.steps`에서 처리 단계를 확인할 수 있습니다. 발화와 기기 이름 등이 포함될 수 있으므로 기록을 공유할 때 개인 정보를 확인하세요.
+**상세 디버그**를 켜면 Assist 실행 기록의 `intent_output.response.speech.plain.extra_data.korean_assist_agent.steps`에서 처리 단계를 확인할 수 있습니다. 발화와 기기 이름 등이 포함될 수 있으므로 기록을 공유할 때 개인 정보를 확인하세요.
 
 유사도 기준을 조정하려면 다음 순서로 확인합니다.
 

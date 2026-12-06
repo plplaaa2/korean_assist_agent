@@ -1,6 +1,6 @@
 language: ko
 intents:
-  SmartIntentCreateWeeklyAlarm:
+  KoreanAssistCreateWeeklyAlarm:
     data:
       - sentences:
           - "<alarm_recurrence> <alarm_clock> (알람|알랑)[을] <set_alarm>"

@@ -1,6 +1,6 @@
 language: ko
 intents:
-  SmartIntentListAlarms:
+  KoreanAssistListAlarms:
     data:
       - sentences:
           - "[(설정된|예약된) ]알람 목록[을] (알려|보여|읽어)[[ ](줘|주세요|줄래)]"

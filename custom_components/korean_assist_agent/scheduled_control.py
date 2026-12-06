@@ -20,16 +20,16 @@ from .local_tools import async_call_local_tool, local_target_labels, matching_lo
 from .settings import SCHEDULED_CONTROL_PROVIDER
 
 _LOGGER = logging.getLogger(__name__)
-_SENTENCES = Path(__file__).parent / "sentences" / "ko" / "scheduled_control" / "SmartIntentSchedulePower.yaml"
-_ALARM_SENTENCES = _SENTENCES.parent.parent / "alarm" / "SmartIntentCreateAlarm.yaml"
+_SENTENCES = Path(__file__).parent / "sentences" / "ko" / "scheduled_control" / "KoreanAssistSchedulePower.yaml"
+_ALARM_SENTENCES = _SENTENCES.parent.parent / "alarm" / "KoreanAssistCreateAlarm.yaml"
 _POWER_DOMAINS = frozenset({"light", "switch", "fan", "climate", "media_player", "humidifier", "water_heater"})
 _COVER_DOMAINS = frozenset({"cover"})
 _ACTION_LABELS = {"turn_on": "켜기", "turn_off": "끄기", "open_cover": "열기", "close_cover": "닫기"}
 _OPERATIONS = {
-    "SmartIntentSchedulePower": "Create",
-    "SmartIntentListScheduledPower": "List",
-    "SmartIntentCancelScheduledPower": "Cancel",
-    "SmartIntentReschedulePower": "Reschedule",
+    "KoreanAssistSchedulePower": "Create",
+    "KoreanAssistListScheduledPower": "List",
+    "KoreanAssistCancelScheduledPower": "Cancel",
+    "KoreanAssistReschedulePower": "Reschedule",
 }
 _UNIT_SECONDS = {"시간": 3600, "분": 60, "초": 1}
 _DURATION_PART = re.compile(r"\s*([0-9]+|[가-힣]+?(?:\s+[가-힣]+?)*?)\s*(시간|분|초)")
@@ -54,7 +54,7 @@ def _load_intents() -> Intents:
     """Load the bundled schedule templates off the event loop."""
     with _SENTENCES.open(encoding="utf-8") as file:
         sentences = yaml.safe_load(file)
-    # Share clock expressions with alarms. Related file: SmartIntentCreateAlarm.yaml.
+    # Share clock expressions with alarms. Related file: KoreanAssistCreateAlarm.yaml.
     with _ALARM_SENTENCES.open(encoding="utf-8") as file:
         alarm = yaml.safe_load(file)
     sentences["lists"].update(alarm["lists"])

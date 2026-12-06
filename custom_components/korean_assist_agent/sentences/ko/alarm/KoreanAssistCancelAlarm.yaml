@@ -1,6 +1,6 @@
 language: ko
 intents:
-  SmartIntentCancelAlarm:
+  KoreanAssistCancelAlarm:
     data:
       - sentences:
           - "<alarm_time> (알람|알랑)[을] <cancel_alarm>"

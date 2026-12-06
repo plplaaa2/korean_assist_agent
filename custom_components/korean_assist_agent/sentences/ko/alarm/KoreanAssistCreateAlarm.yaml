@@ -1,6 +1,6 @@
 language: ko
 intents:
-  SmartIntentCreateAlarm:
+  KoreanAssistCreateAlarm:
     data:
       - sentences:
           - "<alarm_time> (알람|알랑)[을] <set_alarm>"

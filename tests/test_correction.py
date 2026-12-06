@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant.components.conversation.default_agent import DefaultAgent
 from homeassistant.helpers import intent
 
-from custom_components.smart_intent_agent import conversation as agent_module
-from custom_components.smart_intent_agent.conversation import KoreanIntentAgent
-from custom_components.smart_intent_agent.correction import (
+from custom_components.korean_assist_agent import conversation as agent_module
+from custom_components.korean_assist_agent.conversation import KoreanAssistAgent
+from custom_components.korean_assist_agent.correction import (
     Target,
     named_state_query,
     normalize_query_ending,
@@ -19,7 +19,7 @@ from custom_components.smart_intent_agent.correction import (
     request_ending_candidates,
     timer_request_correction,
 )
-from custom_components.smart_intent_agent.settings import AREA, DEBUG, MASTER, NAME, SPACING
+from custom_components.korean_assist_agent.settings import AREA, DEBUG, MASTER, NAME, SPACING
 
 
 def recognition(name, slots, *, unmatched=None, targets=None):
@@ -129,7 +129,7 @@ class SpacingTests(TestCase):
 
 class CorrectionTests(IsolatedAsyncioTestCase):
     def setUp(self):
-        self.agent = KoreanIntentAgent(SimpleNamespace(entry_id="test", options={MASTER: True, DEBUG: True}))
+        self.agent = KoreanAssistAgent(SimpleNamespace(entry_id="test", options={MASTER: True, DEBUG: True}))
         self.agent.hass = object()
         self.local = Mock(spec=DefaultAgent)
         self.areas = [

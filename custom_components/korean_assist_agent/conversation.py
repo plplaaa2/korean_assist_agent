@@ -119,10 +119,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Register the agent as an Assist conversation entity."""
-    async_add_entities([KoreanIntentAgent(entry)])
+    async_add_entities([KoreanAssistAgent(entry)])
 
 
-class KoreanIntentAgent(conversation.ConversationEntity):
+class KoreanAssistAgent(conversation.ConversationEntity):
     """Forward the original request to the local Home Assistant agent."""
 
     _attr_name = "Korean Assist Agent"
@@ -223,7 +223,7 @@ class KoreanIntentAgent(conversation.ConversationEntity):
             reason = error.value if error else "local_error"
             async_conversation_trace_append(
                 ConversationTraceEventType.AGENT_DETAIL,
-                {"source": "smart_intent_agent", "mode": "llm_fallback", "reason": reason},
+                {"source": "korean_assist_agent", "mode": "llm_fallback", "reason": reason},
             )
             steps.append({"stage": "llm_fallback", "reason": reason})
             try:
@@ -603,7 +603,7 @@ class KoreanIntentAgent(conversation.ConversationEntity):
         async_conversation_trace_append(
             ConversationTraceEventType.AGENT_DETAIL,
             {
-                "source": "smart_intent_agent",
+                "source": "korean_assist_agent",
                 **(diagnostics if options.get(DEBUG, False) else self._summary_debug(diagnostics)),
             },
         )
@@ -835,7 +835,7 @@ class KoreanIntentAgent(conversation.ConversationEntity):
             "candidate_entity_id",
         }
         return {
-            key: KoreanIntentAgent._summary_debug(value) if isinstance(value, dict) else value
+            key: KoreanAssistAgent._summary_debug(value) if isinstance(value, dict) else value
             for key, value in diagnostics.items()
             if key not in sensitive or (key == "candidates" and isinstance(value, int))
         }
@@ -850,11 +850,11 @@ class KoreanIntentAgent(conversation.ConversationEntity):
         if plain_speech is None:
             return
         existing = plain_speech.get("extra_data")
-        correction_data = {"smart_intent_agent": diagnostics}
+        correction_data = {"korean_assist_agent": diagnostics}
         if isinstance(existing, dict):
-            current = existing.get("smart_intent_agent")
+            current = existing.get("korean_assist_agent")
             if isinstance(current, dict):
-                correction_data["smart_intent_agent"] = {**current, **diagnostics}
+                correction_data["korean_assist_agent"] = {**current, **diagnostics}
             extra_data = {**existing, **correction_data}
         elif existing is None:
             extra_data = correction_data

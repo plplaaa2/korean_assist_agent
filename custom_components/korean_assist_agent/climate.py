@@ -18,7 +18,7 @@ from .settings import CLIMATE_PROVIDER
 _LOGGER = logging.getLogger(__name__)
 _MODES = {"cool": "냉방", "heat": "난방", "dry": "제습", "fan_only": "송풍"}
 _CLIMATE_DOMAINS = frozenset({"climate"})
-_SENTENCES = Path(__file__).parent / "sentences" / "ko" / "climate" / "SmartIntentSetHvacMode.yaml"
+_SENTENCES = Path(__file__).parent / "sentences" / "ko" / "climate" / "KoreanAssistSetHvacMode.yaml"
 
 
 @cache
@@ -51,7 +51,7 @@ async def async_climate_response(
     mode = slots["mode"]
     label = _MODES[mode]
     name = target.labels[0]
-    query = match.intent.name == "SmartIntentCheckHvacMode"
+    query = match.intent.name == "KoreanAssistCheckHvacMode"
     args = {"entity_id": target.identity}
     if not query:
         args["hvac_mode"] = mode

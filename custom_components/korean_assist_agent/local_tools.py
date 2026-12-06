@@ -55,7 +55,7 @@ async def async_call_local_tool(
     arguments: dict[str, Any],
 ) -> llm.ToolResult:
     """Resolve the API with HA authorization and pass in validated arguments."""
-    context = request.as_llm_context("smart_intent_agent")
+    context = request.as_llm_context("korean_assist_agent")
     api = await llm.async_get_api(hass, provider, context)
     tool = next((tool for tool in api.tools if tool.name == tool_name), None)
     if tool is None:

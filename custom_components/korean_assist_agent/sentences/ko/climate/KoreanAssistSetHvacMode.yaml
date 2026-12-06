@@ -1,10 +1,10 @@
 language: ko
 intents:
-  SmartIntentSetHvacMode:
+  KoreanAssistSetHvacMode:
     data:
       - sentences:
           - "{climate_target:target} {climate_mode:mode}[ 모드][로|으로][ <set_climate_mode>]"
-  SmartIntentCheckHvacMode:
+  KoreanAssistCheckHvacMode:
     data:
       - sentences:
           - "{climate_target:target} {climate_mode:mode}[ 모드][가|이|도] (있어|있니|있나요)"
