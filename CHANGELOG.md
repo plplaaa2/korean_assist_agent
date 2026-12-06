@@ -1,5 +1,11 @@
 # 변경 내역
 
+## 1.0.0
+
+- Korean Assist Agent의 새 저장소 첫 버전입니다.
+- Home Assistant 통합 ID를 `korean_assist_agent`로 변경했습니다. 기존 통합에서 전환할 때는 새 통합을 추가하고 Assist 대화 에이전트를 다시 선택해야 합니다.
+- 한국어 음성 인식 교정, 자체 인텐트와 Assist Tools 연동, 선택형 LLM 폴백을 제공합니다.
+
 ## 0.3.0
 
 ### 신규 기능
