@@ -1,0 +1,12 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Korean Assist Agent is already configured."
+    }
+  },
+  "options": {
+    "error": {
+      "invalid_agent": "Select an available fallback conversation agent or disable fallback."
+    }
+  }
+}
