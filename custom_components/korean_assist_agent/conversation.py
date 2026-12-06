@@ -152,10 +152,12 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         if ALARM_PROVIDER in providers:
             speech = await async_alarm_response(self.hass, user_input)
         if speech is None and CLIMATE_PROVIDER in providers:
-            speech = await async_climate_response(self.hass, user_input, self._correction_targets)
+            speech = await async_climate_response(
+                self.hass, user_input, self._correction_targets, self.entry.options,
+            )
         if speech is None and SCHEDULED_CONTROL_PROVIDER in providers:
             speech = await async_scheduled_control_response(
-                self.hass, user_input, self._correction_targets
+                self.hass, user_input, self._correction_targets, self.entry.options,
             )
         if speech is not None:
             response = intent.IntentResponse(language=user_input.language)
