@@ -78,3 +78,4 @@
 {"date":"2026-12-06","dev_version":"dev-0078","summary":"Link to the Assist Tools repository from the local tool setup documentation."}
 {"date":"2026-12-06","dev_version":"dev-0079","summary":"Copy the integration into a separate project folder and rename its display name to Korean Assist Agent."}
 {"date":"2026-12-06","dev_version":"dev-0080","summary":"Rename the Home Assistant integration domain, diagnostic namespace, and bundled intent identifiers for Korean Assist Agent."}
+{"date":"2026-12-06","dev_version":"dev-0081","summary":"Replace the integration brand icon with a purple microphone and Korean wordmark on a yellow background."}
