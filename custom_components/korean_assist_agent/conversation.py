@@ -4,6 +4,7 @@ from dataclasses import replace
 from functools import partial
 
 from homeassistant.components import conversation
+from homeassistant.components.conversation.chat_log import AssistantContent
 from homeassistant.components.conversation.default_agent import DefaultAgent
 from homeassistant.components.conversation.trace import (
     ConversationTraceEventType,
@@ -63,6 +64,13 @@ _TARGET_DOMAINS = {
     "HassSetVolumeRelative": "media_player",
     _VACUUM_CLEAN_AREA: "vacuum",
 }
+# Restrict target retries to device control intents. Related file: correction.py.
+_TARGET_RETRY_INTENTS = _TARGET_DOMAINS.keys() | {
+    "HassTurnOn", "HassTurnOff", "HassMediaPause", "HassMediaUnpause",
+    "HassMediaNext", "HassMediaPrevious", "HassVacuumStart", "HassVacuumReturnToBase",
+}
+_TARGET_RETRY_PROMPT = "대상을 찾지 못했어요. 명령을 다시 말해 주세요."
+_TARGET_RETRY_MARKER = object()
 _SCENE_TEMPLATES = {
     "{name} [장면|모드] [활성화|<turn>] [켜|작동|켜줘|켜줄래]",
     "{area}에서 {name} 장면 켜줘",
@@ -176,8 +184,17 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Keep ordered request diagnostics in Assist response data. Related file: correction.py.
         steps: list[dict[str, object]] = []
         debug_enabled = bool(self.entry.options.get(DEBUG, False))
+        # Read the previous turn before the built-in agent adds its response.
+        # Related file: tests/test_correction.py.
+        history = getattr(chat_log, "content", ())[:getattr(chat_log, "turn_start", 0)]
+        previous = history[-1] if history else None
+        retry_turn = isinstance(previous, AssistantContent) and previous.native is _TARGET_RETRY_MARKER
+        dispatched_text = user_input.text
 
         async def traced_converse(*, text: str, agent_id: str | None = None, stage: str | None = None):
+            nonlocal dispatched_text
+            if agent_id is None:
+                dispatched_text = text
             if stage is None:
                 stage = "llm" if agent_id else ("local_original" if not steps else "local_retry")
             try:
@@ -214,9 +231,39 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             if outcome.response.response_type != intent.IntentResponseType.ERROR:
                 return finish(outcome, route)
             data = outcome.response.as_dict().get("data", {})
-            if isinstance(data, dict) and data.get("success"):
+            if outcome.response.success_results or (isinstance(data, dict) and data.get("success")):
                 steps.append({"stage": "llm_fallback", "reason": "partial_success"})
                 return finish(outcome, route)
+            # Offer one local retry and preserve the active conversation ID.
+            # Related files: correction.py, tests/test_correction.py.
+            if retry_turn:
+                return finish(outcome, route)
+            if outcome.response.error_code == intent.IntentResponseErrorCode.NO_VALID_TARGETS:
+                preview_agent = default_agent or conversation.async_get_agent(self.hass)
+                if isinstance(preview_agent, DefaultAgent):
+                    preview = await preview_agent.async_debug_recognize(
+                        replace(local_input, text=dispatched_text)
+                    )
+                    if (preview or {}).get("intent", {}).get("name") in _TARGET_RETRY_INTENTS:
+                        if any(
+                            isinstance(message, AssistantContent) and message.native is _TARGET_RETRY_MARKER
+                            for message in history
+                        ):
+                            return finish(outcome, route)
+                        outcome.response.async_set_speech(_TARGET_RETRY_PROMPT)
+                        chat_log.async_add_assistant_content_without_tools(
+                            AssistantContent(
+                                agent_id=user_input.agent_id,
+                                content=_TARGET_RETRY_PROMPT,
+                                native=_TARGET_RETRY_MARKER,
+                            )
+                        )
+                        return finish(
+                            conversation.ConversationResult(
+                                outcome.response, chat_log.conversation_id, continue_conversation=True,
+                            ),
+                            "local_target_retry_prompt",
+                        )
             selected = self.entry.options.get(FALLBACK_AGENT)
             if not selected or selected not in async_fallback_agents(self.hass, self.entry.entry_id):
                 steps.append({"stage": "llm_fallback", "reason": "agent_unavailable"})
@@ -241,7 +288,8 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Finish weather routing here to avoid a second LLM call. Related file: fallback.py.
         options = self.entry.options
         if (
-            options.get(LLM_FIRST, False)
+            not retry_turn
+            and options.get(LLM_FIRST, False)
             and weather_priority_selected(options)
             and is_weather_query(user_input.text)
         ):
