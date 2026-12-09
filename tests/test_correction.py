@@ -12,6 +12,7 @@ from custom_components.korean_assist_agent import conversation as agent_module
 from custom_components.korean_assist_agent.conversation import KoreanAssistAgent
 from custom_components.korean_assist_agent.correction import (
     Target,
+    compound_area_name_input,
     named_state_query,
     normalize_query_ending,
     normalize_timer_duration,
@@ -648,7 +649,7 @@ class CorrectionTests(IsolatedAsyncioTestCase):
             patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
         ):
             result = await self.agent._async_handle_message(_ConversationInput(original), log)
-        self.assertTrue(result.continue_conversation)
+        self.assertFalse(result.continue_conversation)
         converse.assert_awaited_once()
         self.assertEqual(converse.await_args.kwargs["text"], original)
 
@@ -746,63 +747,60 @@ class CorrectionTests(IsolatedAsyncioTestCase):
         self.assertIs(result, original_result)
         converse.assert_awaited_once()
 
-    # Exercise real intent responses across two turns. Related file: conversation.py.
-    async def test_control_target_miss_offers_one_local_retry(self):
-        for retry_succeeds in (True, False):
-            with self.subTest(retry_succeeds=retry_succeeds):
-                self.agent.entry.options = {MASTER: False, FALLBACK_AGENT: "conversation.llm"}
-                first = "거실 스탠드 꺼줘"
-                second = "거실 플로어 램프 켜줘"
-                failed = intent.IntentResponse(language="ko")
-                failed.async_set_error(intent.IntentResponseErrorCode.NO_VALID_TARGETS, "실패")
-                follow_up = intent.IntentResponse(language="ko")
-                if retry_succeeds:
-                    follow_up.async_set_speech("켰어요.")
-                else:
-                    follow_up.async_set_error(intent.IntentResponseErrorCode.NO_VALID_TARGETS, "실패")
-                log = SimpleNamespace(conversation_id="test", content=[], turn_start=0)
-                log.async_add_assistant_content_without_tools = log.content.append
-                self.local.async_debug_recognize = AsyncMock(
-                    return_value=recognition("HassTurnOff", {}, unmatched={"name": "스탠드"})
-                )
-                converse = AsyncMock(side_effect=[
-                    agent_module.conversation.ConversationResult(failed, "test"),
-                    agent_module.conversation.ConversationResult(follow_up, "test"),
-                ])
-                with (
-                    patch.object(agent_module.conversation, "async_converse", converse),
-                    patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
-                    patch.object(agent_module, "async_fallback_agents") as fallback_agents,
-                ):
-                    result = await self.agent._async_handle_message(_ConversationInput(first), log)
-                    serialized = result.as_dict()
-                    self.assertTrue(serialized["continue_conversation"])
-                    self.assertEqual(serialized["conversation_id"], "test")
-                    self.assertEqual(
-                        serialized["response"]["speech"]["plain"]["speech"],
-                        "대상을 찾지 못했어요. 명령을 다시 말해 주세요.",
-                    )
-                    self.local.async_debug_recognize.assert_awaited_once()
-                    self.assertEqual(self.local.async_debug_recognize.await_args.args[0].text, first)
-                    log.turn_start = len(log.content)
-                    result = await self.agent._async_handle_message(
-                        _ConversationInput(second, conversation_id="test"), log
-                    )
-                    fallback_agents.assert_not_called()
-                self.assertFalse(result.continue_conversation)
-                self.assertIs(result.response, follow_up)
-                self.assertEqual(len(log.content), 1)
-                self.assertEqual([call.kwargs["text"] for call in converse.await_args_list], [first, second])
-                self.assertTrue(all(call.kwargs["agent_id"] is None for call in converse.await_args_list))
+    # Exercise similarity-gated retry without calling the local agent. Related file: conversation.py.
+    async def test_similarity_between_40_and_threshold_prompts_retry_without_local_call(self):
+        self.agent.entry.options = {MASTER: True, NAME: True, FALLBACK_AGENT: "conversation.llm"}
+        self.targets.append(Target("name", "light.study", ("서재",), frozenset({"light"})))
+        first = "서적 켜줘"
+        second = "서재 켜줘"
+        follow_up = intent.IntentResponse(language="ko")
+        follow_up.async_set_speech("켰어요.")
+        log = SimpleNamespace(conversation_id="test", content=[], turn_start=0)
+        log.async_add_assistant_content_without_tools = log.content.append
+        self.local.async_debug_recognize = AsyncMock(
+            side_effect=[
+                recognition("HassTurnOn", {}, unmatched={"name": "서적"}),
+                recognition("HassTurnOn", {"name": "서재"}, targets={"light.study": True}),
+            ]
+        )
+        converse = AsyncMock(
+            return_value=agent_module.conversation.ConversationResult(follow_up, "test")
+        )
+        with (
+            patch.object(agent_module.conversation, "async_converse", converse),
+            patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
+            patch.object(agent_module, "async_fallback_agents") as fallback_agents,
+        ):
+            result = await self.agent._async_handle_message(_ConversationInput(first), log)
+            serialized = result.as_dict()
+            self.assertTrue(serialized["continue_conversation"])
+            self.assertEqual(serialized["conversation_id"], "test")
+            self.assertEqual(
+                serialized["response"]["speech"]["plain"]["speech"],
+                "대상을 찾지 못했어요. 명령을 다시 말해 주세요.",
+            )
+            converse.assert_not_awaited()
+            log.turn_start = len(log.content)
+            result = await self.agent._async_handle_message(
+                _ConversationInput(second, conversation_id="test"), log
+            )
+            fallback_agents.assert_not_called()
+        self.assertFalse(result.continue_conversation)
+        self.assertIs(result.response, follow_up)
+        self.assertEqual(len(log.content), 1)
+        converse.assert_awaited_once()
+        self.assertEqual(converse.await_args.kwargs["text"], second)
+        self.assertIsNone(converse.await_args.kwargs["agent_id"])
 
-    async def test_state_target_miss_keeps_existing_fallback(self):
-        self.agent.entry.options = {MASTER: False, FALLBACK_AGENT: "conversation.llm"}
+    async def test_similarity_at_or_below_40_falls_back_to_local_then_llm(self):
+        self.agent.entry.options = {MASTER: True, NAME: True, FALLBACK_AGENT: "conversation.llm"}
+        self.targets.append(Target("name", "light.study", ("서재",), frozenset({"light"})))
         failed = intent.IntentResponse(language="ko")
         failed.async_set_error(intent.IntentResponseErrorCode.NO_VALID_TARGETS, "실패")
         fallback = intent.IntentResponse(language="ko")
-        fallback.async_set_speech("조회 응답")
+        fallback.async_set_speech("LLM 응답")
         self.local.async_debug_recognize = AsyncMock(
-            return_value=recognition("HassGetState", {}, unmatched={"name": "스탠드"})
+            return_value=recognition("HassTurnOn", {}, unmatched={"name": "주방"})
         )
         converse = AsyncMock(side_effect=[
             agent_module.conversation.ConversationResult(failed, "test"),
@@ -815,8 +813,58 @@ class CorrectionTests(IsolatedAsyncioTestCase):
             patch.object(agent_module, "async_conversation_trace_append"),
         ):
             result = await self.agent._async_handle_message(
-                _ConversationInput("스탠드 켜져 있어?"), SimpleNamespace(conversation_id="test")
+                _ConversationInput("주방 켜줘"), SimpleNamespace(conversation_id="test")
             )
         self.assertIs(result.response, fallback)
         self.assertFalse(result.continue_conversation)
-        self.assertEqual(converse.await_args.kwargs["agent_id"], "conversation.llm")
+        self.assertEqual([call.kwargs["agent_id"] for call in converse.await_args_list], [None, "conversation.llm"])
+
+    async def test_recovers_contiguous_area_and_name_when_ha_consumes_area_prefix(self):
+        self.agent.entry.options = {MASTER: True, NAME: True}
+        self.targets.extend([
+            Target("name", "light.study", ("서재 등",), frozenset({"light"}), area_id="study"),
+            Target("name", "light.indirect", ("컴퓨터 간접등",), frozenset({"light"}), area_id="study"),
+            Target("name", "light.living", ("서재 등",), frozenset({"light"}), area_id="living"),
+        ])
+        self.local.async_debug_recognize = AsyncMock(
+            side_effect=[
+                recognition("HassTurnOn", {"area": "서재"}, unmatched={"name": "등"}),
+                recognition("HassTurnOn", {"name": "서재 등"}, targets={"light.study": True}),
+            ]
+        )
+        with (
+            patch.object(agent_module.intent, "find_areas", return_value=[SimpleNamespace(id="study")]),
+            patch.object(agent_module.area_registry, "async_get", return_value=object()),
+            patch.object(agent_module, "async_conversation_trace_append"),
+        ):
+            diagnostics = await self.agent._async_check_correction(
+                _ConversationInput("서재등 켜 줘"), self.local
+            )
+        self.assertTrue(diagnostics["verified_entity"])
+        self.assertEqual(diagnostics["input"], "서재등")
+        self.assertEqual(diagnostics["top"], 100)
+        self.assertEqual(diagnostics["corrected_text"], "서재 등 켜줘")
+
+    def test_spaced_area_and_name_does_not_build_compound_input(self):
+        original = recognition("HassTurnOn", {"area": "서재"}, unmatched={"name": "스탠드"})
+        self.assertIsNone(compound_area_name_input("서재 스탠드 켜 줘", original, "스탠드"))
+        self.assertEqual(compound_area_name_input("서재등 켜 줘", original, "등") if False else compound_area_name_input("서재등 켜 줘", recognition("HassTurnOn", {"area": "서재"}, unmatched={"name": "등"}), "등"), "서재등")
+
+    async def test_compound_area_name_respects_original_area_scope(self):
+        self.agent.entry.options = {MASTER: True, NAME: True}
+        self.targets.append(
+            Target("name", "light.living", ("서재 등",), frozenset({"light"}), area_id="living")
+        )
+        self.local.async_debug_recognize = AsyncMock(
+            return_value=recognition("HassTurnOn", {"area": "서재"}, unmatched={"name": "등"})
+        )
+        with (
+            patch.object(agent_module.intent, "find_areas", return_value=[SimpleNamespace(id="study")]),
+            patch.object(agent_module.area_registry, "async_get", return_value=object()),
+            patch.object(agent_module, "async_conversation_trace_append"),
+        ):
+            diagnostics = await self.agent._async_check_correction(
+                _ConversationInput("서재등 켜 줘"), self.local
+            )
+        self.assertFalse(diagnostics.get("verified_entity", False))
+        self.assertEqual(diagnostics["reason"], "no_candidates")

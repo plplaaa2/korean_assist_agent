@@ -24,6 +24,7 @@ from .correction import (
     Target,
     TimerCorrection,
     area_candidate,
+    compound_area_name_input,
     exact_state_candidate,
     name_slot_candidate,
     named_state_query,
@@ -64,11 +65,9 @@ _TARGET_DOMAINS = {
     "HassSetVolumeRelative": "media_player",
     _VACUUM_CLEAN_AREA: "vacuum",
 }
-# Restrict target retries to device control intents. Related file: correction.py.
-_TARGET_RETRY_INTENTS = _TARGET_DOMAINS.keys() | {
-    "HassTurnOn", "HassTurnOff", "HassMediaPause", "HassMediaUnpause",
-    "HassMediaNext", "HassMediaPrevious", "HassVacuumStart", "HassVacuumReturnToBase",
-}
+# Prompt for one retry when similarity falls between 40 and the configured threshold.
+# Related files: correction.py, tests/test_correction.py.
+_TARGET_RETRY_MIN_SCORE = 40
 _TARGET_RETRY_PROMPT = "대상을 찾지 못했어요. 명령을 다시 말해 주세요."
 _TARGET_RETRY_MARKER = object()
 _SCENE_TEMPLATES = {
@@ -79,12 +78,42 @@ _SCENE_TEMPLATES = {
 }
 
 
+# Check whether any unverified similarity score falls between 40 and threshold.
+# Related file: correction.py.
+def _needs_similarity_retry(diagnostics: dict[str, object] | None) -> bool:
+    if not isinstance(diagnostics, dict):
+        return False
+    if diagnostics.get("verified_entity") or diagnostics.get("verified_area"):
+        return False
+    area_debug = diagnostics.get("area_correction")
+    candidates = [
+        diagnostics,
+        diagnostics.get("state_name_correction"),
+        area_debug,
+        area_debug.get("name_correction") if isinstance(area_debug, dict) else None,
+    ]
+    for entry in candidates:
+        if not isinstance(entry, dict):
+            continue
+        top = entry.get("top")
+        threshold = entry.get("threshold")
+        if (
+            isinstance(top, int)
+            and isinstance(threshold, int)
+            and _TARGET_RETRY_MIN_SCORE < top < threshold
+        ):
+            return True
+    return False
+
+
 # Preserve resolved slot values rather than the spoken spelling. Related file: correction.py.
 def _slot_values(preview: dict) -> dict[str, object]:
     return {name: slot["value"] for name, slot in preview.get("details", {}).items()}
 
 
-def _preserves_recognition(original: dict, candidate: dict, corrected: set[str]) -> bool:
+def _preserves_recognition(
+    original: dict, candidate: dict, corrected: set[str], *, absorbed: frozenset[str] = frozenset(),
+) -> bool:
     if (
         not candidate.get("match")
         or candidate.get("unmatched_slots")
@@ -92,9 +121,13 @@ def _preserves_recognition(original: dict, candidate: dict, corrected: set[str])
     ):
         return False
     values = _slot_values(candidate)
-    return corrected <= values.keys() and (
-        {key: value for key, value in values.items() if key not in corrected}
-        == {key: value for key, value in _slot_values(original).items() if key not in corrected}
+    original_values = _slot_values(original)
+    ignored = corrected | absorbed
+    return corrected <= values.keys() and all(
+        values[key] == original_values.get(key) for key in absorbed if key in values
+    ) and (
+        {key: value for key, value in values.items() if key not in ignored}
+        == {key: value for key, value in original_values.items() if key not in ignored}
     )
 
 
@@ -189,12 +222,8 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         history = getattr(chat_log, "content", ())[:getattr(chat_log, "turn_start", 0)]
         previous = history[-1] if history else None
         retry_turn = isinstance(previous, AssistantContent) and previous.native is _TARGET_RETRY_MARKER
-        dispatched_text = user_input.text
 
         async def traced_converse(*, text: str, agent_id: str | None = None, stage: str | None = None):
-            nonlocal dispatched_text
-            if agent_id is None:
-                dispatched_text = text
             if stage is None:
                 stage = "llm" if agent_id else ("local_original" if not steps else "local_retry")
             try:
@@ -234,36 +263,6 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             if outcome.response.success_results or (isinstance(data, dict) and data.get("success")):
                 steps.append({"stage": "llm_fallback", "reason": "partial_success"})
                 return finish(outcome, route)
-            # Offer one local retry and preserve the active conversation ID.
-            # Related files: correction.py, tests/test_correction.py.
-            if retry_turn:
-                return finish(outcome, route)
-            if outcome.response.error_code == intent.IntentResponseErrorCode.NO_VALID_TARGETS:
-                preview_agent = default_agent or conversation.async_get_agent(self.hass)
-                if isinstance(preview_agent, DefaultAgent):
-                    preview = await preview_agent.async_debug_recognize(
-                        replace(local_input, text=dispatched_text)
-                    )
-                    if (preview or {}).get("intent", {}).get("name") in _TARGET_RETRY_INTENTS:
-                        if any(
-                            isinstance(message, AssistantContent) and message.native is _TARGET_RETRY_MARKER
-                            for message in history
-                        ):
-                            return finish(outcome, route)
-                        outcome.response.async_set_speech(_TARGET_RETRY_PROMPT)
-                        chat_log.async_add_assistant_content_without_tools(
-                            AssistantContent(
-                                agent_id=user_input.agent_id,
-                                content=_TARGET_RETRY_PROMPT,
-                                native=_TARGET_RETRY_MARKER,
-                            )
-                        )
-                        return finish(
-                            conversation.ConversationResult(
-                                outcome.response, chat_log.conversation_id, continue_conversation=True,
-                            ),
-                            "local_target_retry_prompt",
-                        )
             selected = self.entry.options.get(FALLBACK_AGENT)
             if not selected or selected not in async_fallback_agents(self.hass, self.entry.entry_id):
                 steps.append({"stage": "llm_fallback", "reason": "agent_unavailable"})
@@ -288,8 +287,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Finish weather routing here to avoid a second LLM call. Related file: fallback.py.
         options = self.entry.options
         if (
-            not retry_turn
-            and options.get(LLM_FIRST, False)
+            options.get(LLM_FIRST, False)
             and weather_priority_selected(options)
             and is_weather_query(user_input.text)
         ):
@@ -366,6 +364,24 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                             result = await traced_converse(text=corrected, stage="local_correction_first")
                             self._add_correction_debug(result.response, correction_debug)
                             return await finish_local(result, "local_correction_first", correction_debug)
+                    if not retry_turn and _needs_similarity_retry(correction_debug):
+                        response = intent.IntentResponse(language=user_input.language)
+                        response.async_set_speech(_TARGET_RETRY_PROMPT)
+                        self._add_correction_debug(response, correction_debug)
+                        if hasattr(chat_log, "async_add_assistant_content_without_tools"):
+                            chat_log.async_add_assistant_content_without_tools(
+                                AssistantContent(
+                                    agent_id=user_input.agent_id,
+                                    content=_TARGET_RETRY_PROMPT,
+                                    native=_TARGET_RETRY_MARKER,
+                                )
+                            )
+                        return finish(
+                            conversation.ConversationResult(
+                                response, chat_log.conversation_id, continue_conversation=True,
+                            ),
+                            "local_similarity_retry_prompt",
+                        )
                 # Keep an unverified entity correction from becoming an area action. Related file: correction.py.
                 name_candidate = correction_debug and correction_debug.get("candidate_entity_id")
                 if spacing_enabled and not split_targets and not name_candidate:
@@ -621,17 +637,28 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             names = self._scoped_targets(targets, original_slots, intent_name)
             if intent_name == "HassTurnOn" and original.get("sentence_template") in _SCENE_TEMPLATES:
                 names = [target for target in names if "scene" in target.domains]
-            correction = name_slot_candidate(
-                user_input.text, unmatched["name"], names, similarity_score(options, NAME_THRESHOLD),
-                allow_exact=True,
+            threshold = similarity_score(options, NAME_THRESHOLD)
+            correction, text, candidate, verified = await self._async_try_name_correction(
+                user_input, default_agent, original, unmatched["name"], names, threshold,
             )
+            # Retry with contiguous <area><name> when HA split a compound device name (issue #7).
+            # Related file: correction.py.
+            if not verified and (
+                compound := compound_area_name_input(user_input.text, original, unmatched["name"])
+            ):
+                comp_correction, comp_text, comp_candidate, comp_verified = (
+                    await self._async_try_name_correction(
+                        user_input, default_agent, original, compound, names, threshold,
+                        absorbed_slots=frozenset({"area"}),
+                    )
+                )
+                if comp_verified or comp_correction.details.get("top", 0) > correction.details.get("top", 0):
+                    correction, text, candidate, verified = (
+                        comp_correction, comp_text, comp_candidate, comp_verified
+                    )
             diagnostics.update(correction.details)
             diagnostics["corrected_text"] = correction.candidate
             if correction.candidate:
-                text, candidate, verified = await self._async_preview_corrected_slots(
-                    user_input, default_agent, original, correction.candidate, names,
-                    entity_id=correction.details["candidate_entity_id"],
-                )
                 diagnostics.update({
                     "corrected_text": text,
                     "preview_details": candidate,
@@ -717,11 +744,34 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             return [(query, ("HassGetState", "HassClimateGetTemperature"))]
         return []
 
+    # Rank one name input and verify its replacement against the scoped targets.
+    # Related file: correction.py.
+    async def _async_try_name_correction(
+        self,
+        user_input: conversation.ConversationInput,
+        agent: DefaultAgent,
+        original: dict,
+        name_input: str,
+        names: list[Target],
+        threshold: int,
+        *,
+        absorbed_slots: frozenset[str] = frozenset(),
+    ) -> tuple[object, str | None, dict, bool]:
+        correction = name_slot_candidate(user_input.text, name_input, names, threshold, allow_exact=True)
+        if not correction.candidate:
+            return correction, None, {}, False
+        text, candidate, verified = await self._async_preview_corrected_slots(
+            user_input, agent, original, correction.candidate, names,
+            entity_id=correction.details["candidate_entity_id"], absorbed_slots=absorbed_slots,
+        )
+        return correction, text, candidate, verified
+
     # Check the combined text against the original intent and target scope. Related file: correction.py.
     async def _async_preview_corrected_slots(
         self, user_input: conversation.ConversationInput, agent: DefaultAgent,
         original: dict, corrected: str, targets: list[Target], *,
         entity_id: str | None = None, area: Target | None = None,
+        absorbed_slots: frozenset[str] = frozenset(),
     ) -> tuple[str, dict, bool]:
         candidates = self._target_ending_candidates(corrected)
         candidates.append((corrected, None))
@@ -734,7 +784,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             preview = await agent.async_debug_recognize(replace(user_input, text=text)) or {}
             if first_preview is None:
                 first_preview = (text, preview, False)
-            if not _preserves_recognition(original, preview, corrected_slots):
+            if not _preserves_recognition(original, preview, corrected_slots, absorbed=absorbed_slots):
                 continue
             values = _slot_values(preview)
             if area is not None:
