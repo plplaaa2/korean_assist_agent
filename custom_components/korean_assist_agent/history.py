@@ -37,6 +37,10 @@ def _recognize(text):
 
 def _state_label(state, value):
     device_class = state.attributes.get("device_class")
+    # Interpret person states separately from device on/off values.
+    # Related files: responses/ko/history.yaml, sentences/ko/history/.
+    if state.domain == "person":
+        return response("history", f"person_{value}") if value in ("home", "not_home") else None
     if state.domain == "binary_sensor":
         if device_class in _OPEN_CLASSES:
             return response("history", {"on": "open", "off": "closed"}[value]) if value in ("on", "off") else None
@@ -190,7 +194,9 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
     await hass.async_add_executor_job(load_responses)
     slots = {entity.name: entity.value for entity in match.entities_list}
     all_targets = targets()
-    domains = frozenset(domain for target in all_targets if target.kind == "name" for domain in target.domains)
+    person_intents = {"KoreanAssistHistoryPersonHome": "home", "KoreanAssistHistoryPersonAway": "not_home"}
+    domains = (frozenset({"person"}) if match.intent.name in person_intents else
+               frozenset(domain for target in all_targets if target.kind == "name" for domain in target.domains))
     candidates = corrected_candidates if corrected_candidates is not None else corrected_local_targets(slots["target"], all_targets, domains, options)
     if not candidates:
         return response("history", "missing_device")
@@ -203,9 +209,10 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
     mode = {"KoreanAssistHistoryDisconnect": "disconnect", "KoreanAssistHistoryReconnect": "reconnect"}.get(match.intent.name, "state")
     if mode == "state" and _numeric_sensor(state):
         return response("history", "numeric_sensor")
-    wanted = _wanted_state(corrected_text, state)
+    wanted = person_intents.get(match.intent.name) or _wanted_state(corrected_text, state)
     try:
-        supported_states = {value for value in ("on", "off", "open", "closed") if _state_label(state, value)}
+        state_values = ("home", "not_home") if state.domain == "person" else ("on", "off", "open", "closed")
+        supported_states = {value for value in state_values if _state_label(state, value)}
         change, incomplete = await _find_change(hass, request, target.identity, mode, wanted, supported_states)
         if incomplete:
             return response("history", "too_many")

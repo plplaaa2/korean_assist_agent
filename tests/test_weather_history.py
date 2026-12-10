@@ -17,6 +17,25 @@ class WeatherTimestampTests(TestCase):
 
 
 class HistoryTests(IsolatedAsyncioTestCase):
+    # Check named person queries and keep named zones out of the supported states.
+    # Related files: history.py, sentences/ko/history/, responses/ko/history.yaml.
+    async def test_person_history_home_and_away(self):
+        class Hass:
+            states = SimpleNamespace(get=lambda entity_id: SimpleNamespace(domain="person", attributes={}))
+
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        target = Target("name", "person.test", ("철수",), frozenset({"person"}))
+        for text, wanted in (("철수 언제 집에 왔어", "home"), ("철수 언제 나갔어", "not_home")):
+            with self.subTest(text=text):
+                lookup = AsyncMock(return_value=(None, False))
+                with patch.object(history, "_find_change", lookup):
+                    result = await history.async_history_response(Hass(), SimpleNamespace(text=text), lambda: [target], {})
+                self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+                self.assertEqual(lookup.await_args.args[4], wanted)
+                self.assertEqual(lookup.await_args.args[5], {"home", "not_home"})
+
     # Limit phonetic corrections to one exact exposed opening target.
     # Related files: history.py, conversation.py.
     async def test_misheard_close_requires_enabled_unique_opening_target(self):
