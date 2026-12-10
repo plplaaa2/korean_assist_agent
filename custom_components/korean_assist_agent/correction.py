@@ -529,3 +529,19 @@ def name_slot_candidate(
          "candidate_entity_id": target.identity},
         text[:start] + label + text[end:],
     )
+
+
+# Recover a contiguous <area><name> span when HA consumed the area prefix separately.
+# Related file: conversation.py.
+def compound_area_name_input(text: str, original: dict, unmatched_name: str) -> str | None:
+    """Return a unique contiguous area+name span from the original utterance."""
+    area_detail = original.get("details", {}).get("area", {})
+    area_text = area_detail.get("text") or area_detail.get("value")
+    tail = unmatched_name.strip()
+    if not isinstance(area_text, str) or not area_text.strip() or not tail:
+        return None
+    compound = f"{area_text.strip()}{tail}"
+    matches = list(re.finditer(re.escape(compound), text, re.IGNORECASE))
+    if len(matches) != 1:
+        return None
+    return matches[0].group(0)
