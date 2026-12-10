@@ -111,6 +111,9 @@ _BASIC_ACTIONS = {
 _BASIC_ACTION_ENDING = re.compile(
     r"(?<![가-힣])(" + "|".join(_BASIC_ACTIONS) + r")줘(?=[.!?。！？]*\s*$)"
 )
+# Correct the specific STT mishearing only in a closing request.
+# Related files: conversation.py, tests/test_correction.py.
+_MISHEARD_CLOSE_ENDING = re.compile(r"(?<![가-힣])닫았줘(?=[.!?。！？]*\s*$)")
 
 
 def normalize_request_ending(text: str) -> str:
@@ -122,6 +125,9 @@ def request_ending_candidates(text: str) -> list[tuple[str, tuple[str, ...] | No
     """Return verified spelling candidates in official basic-form order."""
     joined = normalize_request_ending(text)
     candidates: list[tuple[str, tuple[str, ...] | None]] = []
+    if ending := _MISHEARD_CLOSE_ENDING.search(joined):
+        prefix, suffix = joined[:ending.start()], joined[ending.end():]
+        return [(prefix + action + suffix, _BASIC_ACTIONS["닫아"]) for action in ("닫아", "닫아줘")]
     if ending := _BASIC_ACTION_ENDING.search(joined):
         action = ending[1]
         candidates.append((joined[:ending.start()] + action + joined[ending.end():], _BASIC_ACTIONS[action]))
