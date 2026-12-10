@@ -28,8 +28,8 @@ class HistoryTests(IsolatedAsyncioTestCase):
                 return function(*args)
 
         target = Target("name", "binary_sensor.test", ("서재 센서",), frozenset({"binary_sensor"}))
-        for kind in ("motion", "presence", "occupancy"):
-            for text, wanted in (("서재 센서 언제 감지됐어", "on"), ("서재 센서 언제 모션 감지 됐어", "on"), ("서재 센서 언제 모션 감지했어", "on"), ("서재 센서 언제 모션 감지 했어", "on"), ("서재 센서 감지가 언제 해제됐어", "off")):
+        for kind in ("motion", "moving", "presence", "occupancy", "moisture", "smoke", "gas", "vibration", "sound"):
+            for text, wanted in (("서재 센서 언제 감지됐어", "on"), ("서재 센서 감지가 언제 해제됐어", "off")):
                 with self.subTest(kind=kind, text=text):
                     lookup = AsyncMock(return_value=(None, False))
                     with patch.object(history, "_find_change", lookup):
@@ -41,7 +41,23 @@ class HistoryTests(IsolatedAsyncioTestCase):
         lookup = AsyncMock()
         with patch.object(history, "_find_change", lookup):
             result = await history.async_history_response(Hass("door"), SimpleNamespace(text="서재 센서 언제 감지됐어"), lambda: [target], {})
-        self.assertEqual(result, "해당 기기는 재실 또는 움직임 감지 센서가 아니에요.")
+        self.assertEqual(result, "해당 기기는 지원되는 감지 센서가 아니에요.")
+        lookup.assert_not_awaited()
+
+        for text, kind in (("서재 센서 언제 모션 감지 됐어", "motion"),
+                           ("서재 센서 언제 모션 감지했어", "motion"),
+                           ("서재 센서 언제 모션 감지 했어", "motion"),
+                           ("서재 센서 언제 누수 감지했어", "moisture")):
+            lookup = AsyncMock(return_value=(None, False))
+            with self.subTest(text=text), patch.object(history, "_find_change", lookup):
+                result = await history.async_history_response(Hass(kind), SimpleNamespace(text=text), lambda: [target], {})
+            self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+            self.assertEqual(lookup.await_args.args[4], "on")
+
+        lookup = AsyncMock()
+        with patch.object(history, "_find_change", lookup):
+            result = await history.async_history_response(Hass("motion"), SimpleNamespace(text="서재 센서 언제 누수 감지했어"), lambda: [target], {})
+        self.assertEqual(result, "말씀하신 감지 유형이 해당 센서와 일치하지 않아요.")
         lookup.assert_not_awaited()
 
     # Check named person queries and keep named zones out of the supported states.

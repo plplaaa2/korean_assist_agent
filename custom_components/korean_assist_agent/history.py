@@ -19,7 +19,13 @@ _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "history" / "KoreanAss
 _UNKNOWN = {"unknown", "unavailable"}
 _OPEN_CLASSES = {"door", "window", "opening", "garage_door"}
 _DETECTION_CLASSES = {"motion", "occupancy", "presence", "smoke", "gas", "moisture", "vibration", "sound", "moving"}
-_PRESENCE_MOTION_CLASSES = {"motion", "occupancy", "presence"}
+# Map spoken detection types to the compatible Home Assistant device classes.
+# Related files: sentences/ko/history/, responses/ko/history.yaml.
+_DETECTION_KIND_CLASSES = {
+    "presence": {"occupancy", "presence"}, "motion": {"motion", "moving"},
+    "moisture": {"moisture"}, "smoke": {"smoke"}, "gas": {"gas"},
+    "vibration": {"vibration"}, "sound": {"sound"},
+}
 # Correct only a time question ending, and verify the exact exposed opening target.
 # Related files: local_tools.py, conversation.py, sentences/ko/history/.
 _MISHEARD_CLOSE = re.compile(r"(?<=\s)(?:다쳤어|다혔어)(?=[.!?。！？]*\s*$)")
@@ -45,13 +51,13 @@ def _state_label(state, value):
     if state.domain == "binary_sensor":
         if device_class in _OPEN_CLASSES:
             return response("history", {"on": "open", "off": "closed"}[value]) if value in ("on", "off") else None
-        # Keep motion and presence responses specific to the sensor class.
+        # Keep detected/cleared responses specific to the sensor class.
         # Related files: responses/ko/history.yaml, sentences/ko/history/.
-        if device_class in _PRESENCE_MOTION_CLASSES and value in ("on", "off"):
-            kind = "motion" if device_class == "motion" else "presence"
-            return response("history", f"{kind}_{'detected' if value == 'on' else 'cleared'}")
         if device_class in _DETECTION_CLASSES:
-            return response("history", {"on": "detected", "off": "cleared"}[value]) if value in ("on", "off") else None
+            if value not in ("on", "off"):
+                return None
+            kind = next((name for name, classes in _DETECTION_KIND_CLASSES.items() if device_class in classes), None)
+            return response("history", f"{kind}_{'detected' if value == 'on' else 'cleared'}") if kind else None
     if state.domain == "cover":
         return response("history", value) if value in ("open", "closed") else None
     return response("history", value) if value in ("on", "off") else None
@@ -214,10 +220,15 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
     state = hass.states.get(target.identity)
     if state is None:
         return response("history", "missing_device")
-    if match.intent.name in detection_intents and (
-        state.domain != "binary_sensor" or state.attributes.get("device_class") not in _PRESENCE_MOTION_CLASSES
-    ):
-        return response("history", "unsupported_detection")
+    if match.intent.name in detection_intents:
+        # Reject a spoken detection kind that does not match the resolved entity.
+        # Related files: correction.py, sentences/ko/history/.
+        kind = slots.get("kind")
+        device_class = state.attributes.get("device_class")
+        if state.domain != "binary_sensor" or device_class not in _DETECTION_CLASSES:
+            return response("history", "unsupported_detection")
+        if kind is not None and device_class not in _DETECTION_KIND_CLASSES.get(kind, set()):
+            return response("history", "detection_type_mismatch")
     mode = {"KoreanAssistHistoryDisconnect": "disconnect", "KoreanAssistHistoryReconnect": "reconnect"}.get(match.intent.name, "state")
     if mode == "state" and _numeric_sensor(state):
         return response("history", "numeric_sensor")

@@ -34,16 +34,25 @@ intents:
   KoreanAssistHistoryDetected:
     data:
       - sentences:
-          - "{target}[이|가|은|는] [(마지막으로|최근에) ]언제 [(재실|움직임|동작|모션) ]감지[ ](됐어|됐니|됐나요|되었어|되었나요|했어|했니|했나요)"
-          - "{target}[의] [(재실|움직임|동작|모션) ]감지[가] [(마지막으로|최근에) ]언제 (됐어|됐니|됐나요|되었어|되었나요)"
+          - "{target}[이|가|은|는] [(마지막으로|최근에) ]언제 [{detection_kind:kind}[이|가] ]감지[ ](됐어|됐니|됐나요|되었어|되었나요|했어|했니|했나요)"
+          - "{target}[의] [{detection_kind:kind}[이|가] ]감지[가] [(마지막으로|최근에) ]언제 (됐어|됐니|됐나요|되었어|되었나요)"
   KoreanAssistHistoryDetectionCleared:
     data:
       - sentences:
-          - "{target}[이|가|은|는] [(마지막으로|최근에) ]언제 [(재실|움직임|동작|모션) ]감지[가] (해제됐어|해제됐니|해제됐나요|해제되었어|해제되었나요)"
-          - "{target}[의] [(재실|움직임|동작|모션) ]감지[가] [(마지막으로|최근에) ]언제 (해제됐어|해제됐니|해제됐나요|해제되었어|해제되었나요)"
+          - "{target}[이|가|은|는] [(마지막으로|최근에) ]언제 [{detection_kind:kind}[이|가] ]감지[가] (해제됐어|해제됐니|해제됐나요|해제되었어|해제되었나요)"
+          - "{target}[의] [{detection_kind:kind}[이|가] ]감지[가] [(마지막으로|최근에) ]언제 (해제됐어|해제됐니|해제됐나요|해제되었어|해제되었나요)"
 expansion_rules:
   state_changed: "(켜졌어|켜졌니|켜졌나요|켜졌지|꺼졌어|꺼졌니|꺼졌나요|꺼졌지|열렸어|열렸니|열렸나요|열렸지|닫혔어|닫혔니|닫혔나요|닫혔지)"
   past_state: "(켜진|꺼진|열린|닫힌)"
 lists:
   target:
     wildcard: true
+  detection_kind:
+    values:
+      - {in: 재실, out: presence}
+      - {in: "(움직임|동작|모션)", out: motion}
+      - {in: 누수, out: moisture}
+      - {in: 연기, out: smoke}
+      - {in: 가스, out: gas}
+      - {in: 진동, out: vibration}
+      - {in: 소리, out: sound}
