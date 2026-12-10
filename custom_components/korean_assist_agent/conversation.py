@@ -378,6 +378,15 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             conversation_id=chat_log.conversation_id,
         )
         correction_debug = None
+        # Record gate decisions only in the opt-in Assist debug response.
+        # Related files: correction.py, README.md.
+        if debug_enabled:
+            steps.append({
+                "stage": "correction_gate",
+                "correction_enabled": bool(correction_enabled),
+                "default_agent_available": isinstance(default_agent, DefaultAgent),
+                "spacing_enabled": bool(options.get(SPACING, SWITCH_DEFAULTS[SPACING])),
+            })
         if isinstance(default_agent, DefaultAgent):
             spacing_enabled = options.get(SPACING, SWITCH_DEFAULTS[SPACING])
             timer = timer_request_correction(
@@ -403,6 +412,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 if len(split_targets) == 1:
                     corrected = await self._async_preview_normalized_request(
                         local_input, agent=default_agent, original=original, split_entity_id=next(iter(split_targets)),
+                        diagnostics=steps if debug_enabled else None,
                     )
                     if corrected is not None:
                         result = await traced_converse(text=corrected, stage="local_exact_name_first")
@@ -439,9 +449,15 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                         )
                 # Keep an unverified entity correction from becoming an area action. Related file: correction.py.
                 name_candidate = correction_debug and correction_debug.get("candidate_entity_id")
+                if debug_enabled and (not spacing_enabled or split_targets or name_candidate):
+                    steps.append({
+                        "stage": "spacing_preview_skipped",
+                        "reason": "spacing_disabled" if not spacing_enabled else "split_target" if split_targets else "name_candidate",
+                    })
                 if spacing_enabled and not split_targets and not name_candidate:
                     corrected = await self._async_preview_normalized_request(
                         local_input, agent=default_agent, original=original,
+                        diagnostics=steps if debug_enabled else None,
                     )
                     if corrected is not None:
                         result = await traced_converse(text=corrected, stage="local_spacing_first")
@@ -501,28 +517,47 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         self, user_input: conversation.ConversationInput, *,
         agent: DefaultAgent | None = None, original: dict | None = None,
         split_entity_id: str | None = None,
+        diagnostics: list[dict[str, object]] | None = None,
     ) -> str | None:
         candidates = request_ending_candidates(user_input.text)
         query_ending = not candidates
         if query_ending:
             corrected = normalize_query_ending(user_input.text)
             if corrected == user_input.text:
+                if diagnostics is not None:
+                    diagnostics.append({"stage": "spacing_candidates", "reason": "no_candidates"})
                 return None
             candidates.append((corrected, None))
 
+        if diagnostics is not None:
+            diagnostics.append({"stage": "spacing_candidates", "candidates": [text for text, _ in candidates]})
         if agent is None:
             agent = conversation.async_get_agent(self.hass)
         if not isinstance(agent, DefaultAgent):
+            if diagnostics is not None:
+                diagnostics.append({"stage": "spacing_preview_skipped", "reason": "default_agent_unavailable"})
             return None
         local_input = replace(user_input, agent_id=conversation.HOME_ASSISTANT_AGENT)
         for corrected, expected in candidates:
             preview = await agent.async_debug_recognize(replace(local_input, text=corrected)) or {}
             intent_name = preview.get("intent", {}).get("name")
+            # Keep full previews inside opt-in diagnostics, never the default log.
+            # Related files: correction.py, README.md.
+            entry = {"stage": "spacing_preview", "candidate": corrected, "expected_intents": expected,
+                     "original_preview": original, "candidate_preview": preview, "split_entity_id": split_entity_id}
             if (
                 not intent_name or not preview.get("match") or preview.get("unmatched_slots")
                 or intent_name in TIMER_CONTROL_INTENTS
                 or (expected is not None and intent_name not in expected)
             ):
+                if diagnostics is not None:
+                    entry["reason"] = (
+                        "no_intent" if not intent_name else
+                        "unmatched_slots" if preview.get("unmatched_slots") else
+                        "no_match" if not preview.get("match") else
+                        "timer_intent" if intent_name in TIMER_CONTROL_INTENTS else "unexpected_intent"
+                    )
+                    diagnostics.append(entry)
                 continue
             targets = preview.get("targets", {})
             if intent_name == "HassGetState":
@@ -540,10 +575,14 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             else:
                 valid_target = not query_ending and any(target.get("matched") is True for target in targets.values())
             if not valid_target:
+                if diagnostics is not None:
+                    entry["reason"] = "invalid_target"
+                    diagnostics.append(entry)
                 continue
 
             if original is None:
                 original = await agent.async_debug_recognize(local_input) or {}
+            entry["original_preview"] = original
             if split_entity_id is not None:
                 original_slots = _slot_values(original)
                 area = original_slots.pop("area", None)
@@ -555,9 +594,24 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                     and targets.keys() == {split_entity_id}
                     and targets[split_entity_id].get("matched") is True
                 ):
+                    if diagnostics is not None:
+                        entry["reason"] = "accepted"
+                        diagnostics.append(entry)
                     return corrected
             elif not original or _preserves_action_spacing_scope(original, preview):
+                if diagnostics is not None:
+                    entry["reason"] = "accepted"
+                    diagnostics.append(entry)
                 return corrected
+            if diagnostics is not None:
+                original_targets = set(original.get("targets", {}))
+                entry["reason"] = (
+                    "intent_changed" if original.get("intent") != preview.get("intent") else
+                    "targets_changed" if original_targets and original_targets != set(targets) else
+                    "split_target_or_slots_mismatch" if split_entity_id is not None else
+                    "slots_or_scope_changed"
+                )
+                diagnostics.append(entry)
         return None
 
     # Reassemble adjacent slots only when they name an exposed entity in the recognized area.
