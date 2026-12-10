@@ -93,7 +93,7 @@ class HistoryTests(IsolatedAsyncioTestCase):
             with self.subTest(phrase=phrase):
                 self.assertIsNone(history._recognize(phrase))
 
-    async def test_skips_attribute_only_and_connection_changes(self):
+    async def test_reports_latest_state_change_across_unknown_gap(self):
         now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
         async def call(*args):
             return SimpleNamespace(error=False, data={
@@ -108,7 +108,39 @@ class HistoryTests(IsolatedAsyncioTestCase):
         with patch.object(history.dt_util, "utcnow", return_value=now), patch.object(history, "async_call_local_tool", call):
             found, incomplete = await history._find_change(None, None, "switch.test", "state", None, {"on", "off"})
         self.assertFalse(incomplete)
-        self.assertEqual(found["at"], "first")
+        self.assertEqual(found["at"], "reconnected")
+        self.assertTrue(found["uncertain"])
+
+    # Check the gap both within one response and across day boundaries.
+    # Related files: history.py, responses/ko/history.yaml.
+    async def test_state_gap_across_windows_uses_first_confirmed_state(self):
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        calls = []
+        async def call(hass, request, provider, tool, args):
+            calls.append(args)
+            if len(calls) == 1:
+                return SimpleNamespace(error=False, data={"initial_state": {"state": "unknown"},
+                    "changes": [{"state": "closed", "at": "first_confirmed"},
+                                {"state": "unavailable", "at": "lost_again"},
+                                {"state": "closed", "at": "second_confirmed"}], "truncated": False})
+            return SimpleNamespace(error=False, data={"initial_state": {"state": "open"},
+                "changes": [{"state": "unavailable", "at": "lost"}], "truncated": False})
+        with patch.object(history.dt_util, "utcnow", return_value=now), patch.object(history, "async_call_local_tool", call):
+            found, incomplete = await history._find_change(None, None, "cover.test", "state", "closed", {"open", "closed"})
+        self.assertFalse(incomplete)
+        self.assertEqual(found["at"], "first_confirmed")
+        self.assertTrue(found["uncertain"])
+
+    async def test_direct_transition_remains_exact(self):
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        async def call(*args):
+            return SimpleNamespace(error=False, data={"initial_state": {"state": "open"},
+                "changes": [{"state": "closed", "at": "direct"}], "truncated": False})
+        with patch.object(history.dt_util, "utcnow", return_value=now), patch.object(history, "async_call_local_tool", call):
+            found, incomplete = await history._find_change(None, None, "cover.test", "state", "closed", {"open", "closed"})
+        self.assertFalse(incomplete)
+        self.assertEqual(found["at"], "direct")
+        self.assertFalse(found["uncertain"])
 
     async def test_split_truncated_window_and_search_newest_first(self):
         now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)

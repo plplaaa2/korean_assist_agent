@@ -79,6 +79,10 @@ async def _find_change(hass, request, entity_id, mode, wanted, supported_states)
     earliest = end - timedelta(days=7)
     windows = [(max(earliest, end - timedelta(days=1)), end)]
     calls = 0
+    # Track the next known state across windows, including gaps in Recorder history.
+    # Related files: responses/ko/history.yaml, tests/test_weather_history.py.
+    newer_state = None
+    gap = False
     while windows or end > earliest:
         if not windows:
             windows.append((max(earliest, end - timedelta(days=1)), end))
@@ -97,6 +101,34 @@ async def _find_change(hass, request, entity_id, mode, wanted, supported_states)
                 return None, True
             middle = start + (stop - start) / 2
             windows.extend([(start, middle), (middle, stop)])
+            continue
+        if mode == "state":
+            records = list(reversed(data.get("changes", [])))
+            initial = data.get("initial_state")
+            if initial is not None:
+                records.append({"state": initial.get("state"), "at": None})
+            for change in records:
+                current = change.get("state")
+                if current in _UNKNOWN or current is None:
+                    if newer_state is not None:
+                        gap = True
+                    continue
+                if current not in supported_states:
+                    if newer_state is not None:
+                        gap = True
+                    continue
+                if newer_state is not None and current != newer_state["state"]:
+                    if newer_state.get("at") and (wanted is None or newer_state["state"] == wanted):
+                        return {**newer_state, "uncertain": gap}, False
+                    newer_state = change
+                    gap = False
+                elif newer_state is None or change.get("at") or gap:
+                    newer_state = change
+                    gap = False
+            if initial is None and newer_state is not None:
+                gap = True
+            if not windows:
+                end = start
             continue
         previous = (data.get("initial_state") or {}).get("state")
         found = None
@@ -190,6 +222,8 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
         label = response("history", "disconnected") if mode == "disconnect" else response("history", "reconnected") if mode == "reconnect" else _state_label(state, change.get("state"))
         if not label:
             return response("history", "unknown_state")
+        if change.get("uncertain"):
+            return response("history", "change_uncertain", date=date, period=period, hour=hour, minute=local.minute)
         return response("history", "changed", date=date, period=period, hour=hour, minute=local.minute, state=label)
     except Exception as error:
         _LOGGER.warning("Local history tool failed (%s)", type(error).__name__)
