@@ -47,6 +47,36 @@ class _ConversationInput:
 
 
 class SpacingTests(TestCase):
+    # Keep all-target recovery constrained to failed position guesses and unchanged scope.
+    # Related file: conversation.py.
+    def test_failed_all_action_preserves_intent_and_scope(self):
+        slots = {"area": "거실", "device_class": "blind", "domain": "cover"}
+        original = recognition("HassSetPosition", slots, unmatched={"position": "다 "})
+        candidate = recognition("HassTurnOff", slots, targets={"cover.left": True, "cover.right": True})
+        candidate["sentence_template"] = "{area} {device_class} (다|모두|전부) 닫아"
+        check = agent_module._preserves_failed_all_action
+        self.assertTrue(check(original, candidate, ("HassTurnOff",)))
+
+        for changed_original, changed_candidate, expected in (
+            ({**original, "match": True}, candidate, ("HassTurnOff",)),
+            ({**original, "unmatched_slots": {"position": "30%"}}, candidate, ("HassTurnOff",)),
+            ({**original, "unmatched_slots": {"name": "다"}}, candidate, ("HassTurnOff",)),
+            (original, {**candidate, "intent": {"name": "HassTurnOn"}}, ("HassTurnOff",)),
+            (original, {**candidate, "details": {**candidate["details"], "area": {"value": "주방"}}}, ("HassTurnOff",)),
+            (original, {**candidate, "targets": {}}, ("HassTurnOff",)),
+            (original, {**candidate, "targets": {"cover.left": {"matched": False}}}, ("HassTurnOff",)),
+            (original, {**candidate, "sentence_template": "{area} {device_class} 닫아"}, ("HassTurnOff",)),
+            (original, candidate, None),
+        ):
+            with self.subTest(original=changed_original, candidate=changed_candidate, expected=expected):
+                self.assertFalse(check(changed_original, changed_candidate, expected))
+
+        light_slots = {"area": "거실", "domain": "light"}
+        light_original = recognition("HassSetPosition", light_slots, unmatched={"position": "다"})
+        light_candidate = recognition("HassTurnOff", light_slots, targets={"light.one": True})
+        light_candidate["sentence_template"] = "{area} 조명 (다|모두|전부) 꺼"
+        self.assertTrue(check(light_original, light_candidate, ("HassTurnOff",)))
+
     def test_request_candidates_follow_official_form_for_each_action(self):
         for original, expected in (
             ("커튼 내려줘", ["커튼 내려"]),

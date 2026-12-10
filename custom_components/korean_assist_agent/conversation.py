@@ -1,5 +1,6 @@
 """Delegate Assist requests to the built-in agent. Related files: __init__.py, config_flow.py."""
 
+import re
 from dataclasses import replace
 from functools import partial
 from time import monotonic
@@ -158,6 +159,33 @@ def _preserves_action_spacing_scope(original: dict, candidate: dict) -> bool:
         and bool(new_slots) and new_slots <= {"domain", "device_class"}
         and all(resolved.get(key) == value for key, value in original_slots.items())
     )
+
+
+# Recover an explicit all-target action from a failed position interpretation.
+# Related files: correction.py, tests/test_correction.py.
+def _preserves_failed_all_action(original: dict, candidate: dict, expected: tuple[str, ...] | None) -> bool:
+    if original.get("match") or original.get("targets") or not expected:
+        return False
+    if not candidate.get("match") or candidate.get("unmatched_slots"):
+        return False
+    unmatched = original.get("unmatched_slots", {})
+    if set(unmatched) != {"position"} or not isinstance(unmatched["position"], str):
+        return False
+    quantifier = unmatched["position"].strip()
+    if quantifier not in {"다", "모두", "전부"}:
+        return False
+    if candidate.get("intent", {}).get("name") not in expected:
+        return False
+    values = _slot_values(original)
+    if not (values.get("area") or values.get("floor")) or not values.get("domain"):
+        return False
+    if _slot_values(candidate) != values:
+        return False
+    template = candidate.get("sentence_template", "")
+    if not isinstance(template, str) or not re.search(r"(?<![가-힣])" + re.escape(quantifier) + r"(?![가-힣])", template):
+        return False
+    targets = candidate.get("targets", {})
+    return bool(targets) and all(target.get("matched") is True for target in targets.values())
 
 
 async def async_setup_entry(
@@ -601,6 +629,11 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             elif not original or _preserves_action_spacing_scope(original, preview):
                 if diagnostics is not None:
                     entry["reason"] = "accepted"
+                    diagnostics.append(entry)
+                return corrected
+            elif _preserves_failed_all_action(original, preview, expected):
+                if diagnostics is not None:
+                    entry["reason"] = "accepted_failed_all_action"
                     diagnostics.append(entry)
                 return corrected
             if diagnostics is not None:
