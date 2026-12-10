@@ -19,7 +19,7 @@
 
 [![마켓 플레이스에서 저장소 열기](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=plplaaa2&repository=korean_assist_agent&category=integration)
 
-마켓 플레이스에서 이 저장소를 사용자 지정 통합 저장소로 추가하고 **Korean Assist Agent**를 설치한 뒤 Home Assistant를 재시작합니다. 개발 버전을 사용할 때는 HACS에서 `dev` 브랜치를 선택합니다.
+마켓 플레이스에서 이 저장소를 사용자 지정 통합 저장소로 추가하고 **Korean Assist Agent**를 설치한 뒤 Home Assistant를 재시작합니다.
 
 ### 수동 설치
 
@@ -81,6 +81,20 @@ LLM 폴백을 사용하려면 **LLM 폴백 에이전트**에서 설치된 대화
 
 날씨 조회에 LLM을 먼저 사용하려면 **LLM 우선 사용**을 켜고 **LLM 우선 조회 항목**에서 **날씨 조회**를 선택합니다. Assist 파이프라인의 **명령을 로컬에서 우선 처리**는 꺼야 이 에이전트가 요청을 먼저 받을 수 있습니다. LLM 호출이 실패하거나 응답이 비어 있으면 기본 로컬 에이전트로 한 번 전달합니다.
 
+### Home Assistant 기본 Assist의 한국어 지원 범위
+
+2026년 12월 10일 기준 Home Assistant Core 2026.12.1과 해당 버전에 포함된 `home-assistant-intents` 2026.12.1의 공식 문장 정의를 확인했습니다. 아래 예시는 한국어 문장이 없거나 일부 슬롯 조합이 빠진 기능입니다. 실제 동작에는 기기 기능과 Assist 노출 설정도 영향을 줍니다.
+
+| 기능 | Intent ID | 명령 예시 | 한국어 문장 제한 |
+| --- | --- | --- | --- |
+| 공조기 팬 모드 설정 | `HassClimateSetFanMode` | “거실 에어컨 팬 모드를 자동으로 설정해 줘” | 팬 모드 지정 문장이 없습니다. |
+| 미디어 검색 후 재생 | `HassMediaSearchAndPlay` | “거실 스피커에서 아리랑 검색해서 틀어 줘” | 검색어를 지정하는 문장이 없습니다. |
+| 볼륨 상대 조절 | `HassSetVolumeRelative` | “거실 스피커 볼륨을 10퍼센트만큼 올려 줘” | 볼륨 증감 방향이나 증감량을 지정하는 문장이 없습니다. |
+| 영역 조명 색온도 설정 | `HassLightSet` | “침실 조명 전체 색온도를 2700켈빈으로 맞춰 줘” | 기기 이름과 색온도 조합은 지원하며, 영역과 색온도 조합은 빠져 있습니다. |
+| 청소기를 지정해 구역 청소 | `HassVacuumCleanArea` | “로버로 주방 청소해 줘” | 현재 영역 청소 문장은 지원하며, 청소기 이름과 청소 구역을 함께 지정하는 조합은 빠져 있습니다. |
+
+이 통합은 Home Assistant의 공식 한국어 Intent 문장을 우선 사용합니다. 공식 지원 현황과 문장 추가 기여 방법은 [한국어 Intent 지원 현황](https://ohf-voice.github.io/intents/language_ko.html)과 [공식 기여 안내](https://developers.home-assistant.io/docs/voice/intent-recognition/)에서 확인할 수 있습니다. 위 목록은 Home Assistant 버전에 따라 달라질 수 있습니다.
+
 ### 상세 디버그 사용
 
 **상세 디버그**를 켜면 Assist 실행 기록의 `intent_output.response.speech.plain.extra_data.korean_assist_agent.steps`에서 처리 단계를 확인할 수 있습니다. 발화와 기기 이름 등이 포함될 수 있으므로 기록을 공유할 때 개인 정보를 확인하세요.
@@ -97,7 +111,5 @@ LLM 폴백을 사용하려면 **LLM 폴백 에이전트**에서 설치된 대화
 버전별 변경 사항은 [변경 내역](CHANGELOG.md)에서 확인할 수 있습니다.
 
 문제는 [GitHub Issues](https://github.com/plplaaa2/korean_assist_agent/issues)에 Home Assistant 버전과 재현 방법을 포함해 알려주세요. 공유하는 로그에서 토큰과 개인 정보는 제거해 주세요.
-
-Home Assistant의 한국어 음성 명령을 개선하려면 [공식 intents 저장소](https://github.com/OHF-Voice/intents)에 기여할 수 있습니다. 저장소를 포크한 뒤 한국어 문장과 테스트를 추가하고 검증하여 풀 리퀘스트를 보내 주세요. 자세한 절차는 [공식 기여 안내](https://github.com/OHF-Voice/intents/blob/main/CONTRIBUTING.md)를 참고하세요.
 
 [Ko-fi에서 프로젝트 후원하기](https://ko-fi.com/plplaaa2)
