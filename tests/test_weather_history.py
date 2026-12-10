@@ -22,9 +22,34 @@ class HistoryTests(IsolatedAsyncioTestCase):
             "보일러 마지막으로 언제 끊겼어",
             "보일러 마지막으로 언제 다시 연결됐어",
             "보일러 마지막으로 상태 바뀐 게 언제야",
+            "서재 등 언제 꺼졌어",
+            "서재 등이 언제 켜졌나요",
+            "현관문 언제 열렸어",
+            "현관문 마지막으로 닫힌 게 언제야",
+            "보일러 상태가 언제 바뀌었어",
+            "보일러 언제 끊겼어",
+            "보일러 언제 다시 연결됐어",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIsNotNone(history._recognize(phrase))
+
+    def test_short_questions_preserve_target_and_operation(self):
+        for phrase, expected_target, expected_state in (
+            ("서재 등 언제 꺼졌어", "서재 등", "off"),
+            ("서재 등 꺼진 게 언제야", "서재 등", "off"),
+            ("현관문 마지막으로 열린 게 언제야", "현관문", "on"),
+        ):
+            with self.subTest(phrase=phrase):
+                match = history._recognize(phrase)
+                self.assertIsNotNone(match)
+                slots = {item.name: item.value for item in match.entities_list}
+                self.assertEqual(slots["target"], expected_target)
+                self.assertEqual(history._wanted_state(phrase, SimpleNamespace(domain="binary_sensor")), expected_state)
+
+    def test_ordinary_state_and_control_are_not_history(self):
+        for phrase in ("서재 등 꺼졌어", "서재 등 꺼줘", "현관문 열어줘", "서재 등 켜져 있어"):
+            with self.subTest(phrase=phrase):
+                self.assertIsNone(history._recognize(phrase))
 
     async def test_skips_attribute_only_and_connection_changes(self):
         now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)

@@ -42,14 +42,15 @@ def _state_label(state, value):
     return response("history", value) if value in ("on", "off") else None
 
 
+# Map both question endings to the same requested state. Related file: sentences/ko/history/KoreanAssistHistory.yaml.
 def _wanted_state(text, state):
-    if "켜졌" in text:
+    if "켜졌" in text or "켜진" in text:
         return "on"
-    if "꺼졌" in text:
+    if "꺼졌" in text or "꺼진" in text:
         return "off"
-    if "열렸" in text:
+    if "열렸" in text or "열린" in text:
         return "open" if state.domain == "cover" else "on"
-    if "닫혔" in text:
+    if "닫혔" in text or "닫힌" in text:
         return "closed" if state.domain == "cover" else "off"
     return None
 
