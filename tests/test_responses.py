@@ -106,6 +106,25 @@ class LocalResponseTests(IsolatedAsyncioTestCase):
             speech = await scheduled_control.async_scheduled_control_response(Hass(), SimpleNamespace(text="기기 예약 뭐 있어"), lambda: [], {})
         self.assertEqual(speech, "대기 중인 일회성 기기 예약이 없어요.")
 
+    # Never schedule a different device after an ambiguous target selection.
+    # Related files: scheduled_control.py, conversation.py.
+    async def test_schedule_ambiguous_target_keeps_original_candidates(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        parsed = scheduled_control.ScheduleRequest("Create", "조명", "turn_off", 600)
+        question = scheduled_control.ScheduleQuestion("어느 기기인가요?", parsed, "target", candidates=("light.a", "light.b"))
+        outsider = SimpleNamespace(identity="light.c", labels=["다른 조명"])
+        call = AsyncMock()
+        with patch.object(scheduled_control, "corrected_local_targets", return_value=[outsider]), patch.object(scheduled_control, "async_call_local_tool", call):
+            result = await scheduled_control.async_scheduled_control_response(
+                Hass(), SimpleNamespace(text="다른 조명"), lambda: [], {}, question,
+            )
+        self.assertIsInstance(result, scheduled_control.ScheduleQuestion)
+        self.assertEqual(result.candidates, ("light.a", "light.b"))
+        call.assert_not_awaited()
+
     async def test_weather_missing_default_wording(self):
         class Hass:
             async def async_add_executor_job(self, function, *args):
