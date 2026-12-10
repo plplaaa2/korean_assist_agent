@@ -65,6 +65,8 @@
 
 현재 지원 되는 Assist Tools는 아래의 HA Assist Tools 뿐입니다.
 
+로컬 도구의 한국어 응답 문구는 `custom_components/korean_assist_agent/responses/ko/`의 도구별 YAML 파일에서 관리합니다. 중괄호로 표시된 자리표시자는 유지해야 합니다. 파일 변경 후 Home Assistant를 재시작하면 반영됩니다.
+
 > [!IMPORTANT]
 > 로컬 도구를 사용하려면 Home Assistant의 마켓플레이스의 **Assist Tools** 통합을 먼저 설치하세요. 설치 방법과 제공자별 설정은 저장소 에서 확인할 수 있습니다. [Assist Tools 저장소](https://github.com/plplaaa2/ha_assist_tools)
 

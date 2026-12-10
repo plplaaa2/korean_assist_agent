@@ -1,0 +1,90 @@
+"""Verify editable local-tool response catalogs and representative speech."""
+
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import patch
+
+from custom_components.korean_assist_agent import alarm, climate, history, responses, scheduled_control, weather
+
+
+class ResponseCatalogTests(TestCase):
+    def test_all_catalog_entries_are_text_and_formatable(self):
+        from string import Formatter
+
+        catalogs = responses.load_responses()
+        self.assertEqual(set(catalogs), {"alarm", "climate", "scheduled_control", "weather", "history"})
+        for section, catalog in catalogs.items():
+            for key, template in catalog.items():
+                with self.subTest(section=section, key=key):
+                    self.assertIsInstance(key, str)
+                    self.assertIsInstance(template, str)
+                    values = {name: 1 for _, name, _, _ in Formatter().parse(template) if name}
+                    self.assertIsInstance(responses.response(section, key, **values), str)
+
+    def test_existing_clock_and_state_wording(self):
+        with self.assertRaisesRegex(ValueError, "오전인지 오후인지 함께 말해 주세요"):
+            alarm.alarm_clock({"hour": 7})
+        state = SimpleNamespace(domain="binary_sensor", attributes={"device_class": "door"})
+        self.assertEqual(history._state_label(state, "on"), "열렸어요")
+        self.assertEqual(history._state_label(state, "off"), "닫혔어요")
+
+
+class LocalResponseTests(IsolatedAsyncioTestCase):
+    async def test_climate_supported_wording(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        match = SimpleNamespace(intent=SimpleNamespace(name="KoreanAssistCheckHvacMode"), entities_list=[
+            SimpleNamespace(name="target", value="에어컨"), SimpleNamespace(name="mode", value="cool"),
+        ])
+        target = SimpleNamespace(identity="climate.test", labels=["에어컨"])
+        async def call(*args):
+            return SimpleNamespace(error=False, data={"hvac_modes": ["cool"]})
+
+        with patch.object(climate, "_recognize_climate", return_value=match), patch.object(climate, "corrected_local_targets", return_value=[target]), patch.object(climate, "async_call_local_tool", call):
+            speech = await climate.async_climate_response(Hass(), SimpleNamespace(text="냉방 있어"), lambda: [], {})
+        self.assertEqual(speech, "에어컨 기기는 냉방 모드를 지원해요.")
+
+    async def test_alarm_missing_time_wording(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        match = SimpleNamespace(intent=SimpleNamespace(name="KoreanAssistCancelAlarm"), entities_list=[])
+        with patch.object(alarm, "_recognize_alarm", return_value=match):
+            speech = await alarm.async_alarm_response(Hass(), SimpleNamespace(text="알람 취소"))
+        self.assertEqual(speech, "몇 시 알람을 취소할까요? 내일 오전 7시 알람 취소, 처럼 말해 주세요.")
+
+    async def test_schedule_empty_wording(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        match = SimpleNamespace(intent=SimpleNamespace(name="KoreanAssistListScheduledPower"), entities_list=[])
+        async def call(*args):
+            return SimpleNamespace(error=False, data={"jobs": []})
+
+        with patch.object(scheduled_control, "_recognize_schedule", return_value=match), patch.object(scheduled_control, "async_call_local_tool", call):
+            speech = await scheduled_control.async_scheduled_control_response(Hass(), SimpleNamespace(text="기기 예약 뭐 있어"), lambda: [], {})
+        self.assertEqual(speech, "대기 중인 일회성 기기 예약이 없어요.")
+
+    async def test_weather_missing_default_wording(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        match = SimpleNamespace(entities_list=[])
+        with patch.object(weather, "_recognize", return_value=match), patch.object(weather.llm, "async_get_apis", return_value=[], create=True):
+            speech = await weather.async_weather_response(Hass(), SimpleNamespace(text="내일 날씨"), ["assist_weather_a", "assist_weather_b"])
+        self.assertEqual(speech, "기본 날씨 지역을 설정해 주세요.")
+
+    async def test_history_missing_device_wording(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        match = SimpleNamespace(entities_list=[SimpleNamespace(name="target", value="전등")])
+        with patch.object(history, "_recognize", return_value=match), patch.object(history, "corrected_local_targets", return_value=[]):
+            speech = await history.async_history_response(Hass(), SimpleNamespace(text="전등 상태"), lambda: [], {})
+        self.assertEqual(speech, "해당 기기를 찾을 수 없어요.")
