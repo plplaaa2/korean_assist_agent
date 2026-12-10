@@ -1,6 +1,7 @@
 """Resolve recent state changes. Related files: conversation.py, local_tools.py, sentences/ko/history/."""
 
 import logging
+import re
 from datetime import timedelta
 from functools import cache
 from pathlib import Path
@@ -9,15 +10,19 @@ import yaml
 from hassil import Intents, recognize
 from homeassistant.util import dt as dt_util
 
-from .local_tools import async_call_local_tool, corrected_local_targets
+from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
 from .responses import load_responses, response
-from .settings import HISTORY_PROVIDER
+from .settings import HISTORY_PROVIDER, MASTER, SPACING, SWITCH_DEFAULTS
 
 _LOGGER = logging.getLogger(__name__)
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "history" / "KoreanAssistHistory.yaml"
 _UNKNOWN = {"unknown", "unavailable"}
 _OPEN_CLASSES = {"door", "window", "opening", "garage_door"}
 _DETECTION_CLASSES = {"motion", "occupancy", "presence", "smoke", "gas", "moisture", "vibration", "sound", "moving"}
+# Correct only a time question ending, and verify the exact exposed opening target.
+# Related files: local_tools.py, conversation.py, sentences/ko/history/.
+_MISHEARD_CLOSE = re.compile(r"(?<=\s)(?:다쳤어|다혔어)(?=[.!?。！？]*\s*$)")
+_CLOSE_TIME_QUESTION = re.compile(r"(?:^|\s)언제(?:부터)?\s+(?:다쳤어|다혔어)(?=[.!?。！？]*\s*$)")
 
 
 @cache
@@ -116,15 +121,45 @@ async def _find_change(hass, request, entity_id, mode, wanted, supported_states)
 
 # Resolve one exposed entity and render its most recent state change.
 # Related files: correction.py, local_tools.py, conversation.py.
-async def async_history_response(hass, request, targets, options):
+async def async_history_response(hass, request, targets, options, diagnostics=None):
     match = await hass.async_add_executor_job(_recognize, request.text)
+    corrected_text = request.text
+    corrected_candidates = None
     if match is None:
-        return None
+        if not (options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(SPACING, SWITCH_DEFAULTS[SPACING])):
+            return None
+        if not _CLOSE_TIME_QUESTION.search(request.text):
+            return None
+        corrected_text = _MISHEARD_CLOSE.sub("닫혔어", request.text)
+        match = await hass.async_add_executor_job(_recognize, corrected_text)
+        if diagnostics is not None:
+            diagnostics.append({"stage": "history_correction", "corrected_text": corrected_text, "reason": "candidate_unrecognized"})
+        if match is None or match.intent.name != "KoreanAssistHistoryState":
+            return None
+        slots = {entity.name: entity.value for entity in match.entities_list}
+        corrected_candidates = matching_local_targets(slots.get("target", ""), targets(), frozenset({"cover", "binary_sensor"}))
+        if len(corrected_candidates) != 1:
+            if diagnostics is not None:
+                diagnostics[-1]["reason"] = "target_not_unique"
+            if len(corrected_candidates) > 1:
+                await hass.async_add_executor_job(load_responses)
+                return response("history", "ambiguous")
+            return None
+        state = hass.states.get(corrected_candidates[0].identity)
+        if state is None or not (
+            state.domain == "cover" or
+            (state.domain == "binary_sensor" and state.attributes.get("device_class") in _OPEN_CLASSES)
+        ):
+            if diagnostics is not None:
+                diagnostics[-1]["reason"] = "unsupported_target"
+            return None
+        if diagnostics is not None:
+            diagnostics[-1].update({"reason": "accepted", "target": corrected_candidates[0].identity})
     await hass.async_add_executor_job(load_responses)
     slots = {entity.name: entity.value for entity in match.entities_list}
     all_targets = targets()
     domains = frozenset(domain for target in all_targets if target.kind == "name" for domain in target.domains)
-    candidates = corrected_local_targets(slots["target"], all_targets, domains, options)
+    candidates = corrected_candidates if corrected_candidates is not None else corrected_local_targets(slots["target"], all_targets, domains, options)
     if not candidates:
         return response("history", "missing_device")
     if len(candidates) != 1:
@@ -136,7 +171,7 @@ async def async_history_response(hass, request, targets, options):
     mode = {"KoreanAssistHistoryDisconnect": "disconnect", "KoreanAssistHistoryReconnect": "reconnect"}.get(match.intent.name, "state")
     if mode == "state" and _numeric_sensor(state):
         return response("history", "numeric_sensor")
-    wanted = _wanted_state(request.text, state)
+    wanted = _wanted_state(corrected_text, state)
     try:
         supported_states = {value for value in ("on", "off", "open", "closed") if _state_label(state, value)}
         change, incomplete = await _find_change(hass, request, target.identity, mode, wanted, supported_states)

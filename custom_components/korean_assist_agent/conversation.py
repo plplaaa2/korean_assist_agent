@@ -224,6 +224,9 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Related files: alarm.py, climate.py, scheduled_control.py, local_tools.py.
         providers = self.entry.options.get(LOCAL_TOOL_PROVIDERS, ())
         speech = None
+        # Keep local history correction diagnostics only when detailed debug is enabled.
+        # Related files: history.py, settings.py.
+        history_debug = [] if self.entry.options.get(DEBUG, False) else None
         # Resume only the immediately preceding alarm question on the same device.
         # Related files: alarm.py, responses/ko/alarm.yaml.
         history = getattr(chat_log, "content", ())[:getattr(chat_log, "turn_start", 0)]
@@ -259,7 +262,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             )
         if speech is None and HISTORY_PROVIDER in providers:
             speech = await async_history_response(
-                self.hass, user_input, self._correction_targets, self.entry.options,
+                self.hass, user_input, self._correction_targets, self.entry.options, history_debug,
             )
         if speech is not None:
             if isinstance(speech, (AlarmQuestion, ScheduleQuestion)):
@@ -281,6 +284,8 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                     return conversation.ConversationResult(response, chat_log.conversation_id, continue_conversation=True)
             response = intent.IntentResponse(language=user_input.language)
             response.async_set_speech(speech)
+            if history_debug:
+                self._add_correction_debug(response, {"original_text": user_input.text, "steps": history_debug})
             return conversation.ConversationResult(response, chat_log.conversation_id)
         converse = partial(
             conversation.async_converse,
@@ -293,7 +298,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             extra_system_prompt=user_input.extra_system_prompt,
         )
         # Keep ordered request diagnostics in Assist response data. Related file: correction.py.
-        steps: list[dict[str, object]] = []
+        steps: list[dict[str, object]] = list(history_debug or [])
         debug_enabled = bool(self.entry.options.get(DEBUG, False))
         # Read the previous turn before the built-in agent adds its response.
         # Related file: tests/test_correction.py.

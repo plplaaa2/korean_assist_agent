@@ -3,9 +3,11 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from custom_components.korean_assist_agent import history, weather
+from custom_components.korean_assist_agent.correction import Target
+from custom_components.korean_assist_agent.settings import MASTER, SPACING
 
 
 class WeatherTimestampTests(TestCase):
@@ -15,6 +17,46 @@ class WeatherTimestampTests(TestCase):
 
 
 class HistoryTests(IsolatedAsyncioTestCase):
+    # Limit phonetic corrections to one exact exposed opening target.
+    # Related files: history.py, conversation.py.
+    async def test_misheard_close_requires_enabled_unique_opening_target(self):
+        class Hass:
+            def __init__(self, state):
+                self.states = SimpleNamespace(get=lambda entity_id: state)
+
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        cover = Target("name", "cover.blind", ("우측 블라인드",), frozenset({"cover"}))
+        state = SimpleNamespace(domain="cover", attributes={"device_class": "blind"})
+        for ending in ("다쳤어", "다혔어"):
+            with self.subTest(ending=ending):
+                lookup = AsyncMock(return_value=(None, False))
+                diagnostic = []
+                with patch.object(history, "_find_change", lookup):
+                    result = await history.async_history_response(
+                        Hass(state), SimpleNamespace(text=f"우측 블라인드 언제 {ending}"),
+                        lambda: [cover], {MASTER: True, SPACING: True}, diagnostic,
+                    )
+                self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+                self.assertEqual(lookup.await_args.args[4], "closed")
+                self.assertEqual(diagnostic[0]["reason"], "accepted")
+
+        for target_list, state_value, options, expected in (
+            ([cover], state, {MASTER: False, SPACING: True}, None),
+            ([cover], state, {MASTER: True, SPACING: False}, None),
+            ([cover, Target("name", "cover.other", ("우측 블라인드",), frozenset({"cover"}))], state, {MASTER: True}, "해당하는 기기가 여러 대예요. 구역과 기기 이름을 함께 말해 주세요."),
+            ([cover], SimpleNamespace(domain="binary_sensor", attributes={"device_class": "motion"}), {MASTER: True}, None),
+        ):
+            lookup = AsyncMock()
+            with patch.object(history, "_find_change", lookup):
+                result = await history.async_history_response(
+                    Hass(state_value), SimpleNamespace(text="우측 블라인드 언제 다쳤어"),
+                    lambda: target_list, options,
+                )
+            self.assertEqual(result, expected)
+            lookup.assert_not_awaited()
+
     def test_korean_utterances(self):
         for phrase in (
             "보일러 마지막으로 상태가 언제 바뀌었어",
