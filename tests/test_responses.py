@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from datetime import timedelta
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from custom_components.korean_assist_agent import alarm, climate, history, responses, scheduled_control, weather
 
@@ -31,6 +31,41 @@ class ResponseCatalogTests(TestCase):
 
 
 class LocalResponseTests(IsolatedAsyncioTestCase):
+    # Check that questions retain alarm slots without invoking the provider.
+    # Related files: alarm.py, sentences/ko/alarm/.
+    async def test_alarm_followup_creates_only_after_period(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        request = SimpleNamespace(text="내일 7시에 알람 맞춰줘")
+        call = AsyncMock(return_value=SimpleNamespace(error=False, data={"execute_at_local": "2030-01-02T07:00:00+09:00"}))
+        with patch.object(alarm, "async_call_local_tool", call):
+            question = await alarm.async_alarm_response(Hass(), request)
+            self.assertIsInstance(question, alarm.AlarmQuestion)
+            self.assertEqual(question.field, "period")
+            call.assert_not_awaited()
+            request.text = "오전"
+            result = await alarm.async_alarm_response(Hass(), request, question)
+            self.assertIsInstance(result, str)
+            call.assert_awaited_once()
+            self.assertEqual(call.await_args.args[3], "AssistAlarmsCreate")
+
+    async def test_alarm_ambiguous_cancel_requires_date(self):
+        from datetime import datetime, timezone
+
+        now = datetime(2030, 1, 1, 7, tzinfo=timezone.utc)
+        jobs = [
+            {"execute_at_local": "2030-01-01T07:00:00+00:00", "job_id": "a"},
+            {"execute_at_local": "2030-01-02T07:00:00+00:00", "job_id": "b"},
+        ]
+        call = AsyncMock()
+        with patch.object(alarm, "async_call_local_tool", call):
+            result = await alarm._async_cancel_alarm(None, None, jobs, now, match_date=False, slots={"hour": 7, "period": "am"})
+        self.assertIsInstance(result, alarm.AlarmQuestion)
+        self.assertEqual(result.field, "day")
+        call.assert_not_awaited()
+
     async def test_climate_supported_wording(self):
         class Hass:
             async def async_add_executor_job(self, function, *args):
@@ -55,7 +90,8 @@ class LocalResponseTests(IsolatedAsyncioTestCase):
         match = SimpleNamespace(intent=SimpleNamespace(name="KoreanAssistCancelAlarm"), entities_list=[])
         with patch.object(alarm, "_recognize_alarm", return_value=match):
             speech = await alarm.async_alarm_response(Hass(), SimpleNamespace(text="알람 취소"))
-        self.assertEqual(speech, "몇 시 알람을 취소할까요? 내일 오전 7시 알람 취소, 처럼 말해 주세요.")
+        self.assertIsInstance(speech, alarm.AlarmQuestion)
+        self.assertEqual(speech.speech, responses.response("alarm", "ask_cancel_time"))
 
     async def test_schedule_empty_wording(self):
         class Hass:

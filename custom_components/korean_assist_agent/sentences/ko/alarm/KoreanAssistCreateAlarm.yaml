@@ -5,6 +5,7 @@ intents:
       - sentences:
           - "<alarm_time> (알람|알랑)[을] <set_alarm>"
           - "(알람|알랑)[을] <alarm_time> <set_alarm>"
+          - "(알람|알랑)[을] <set_alarm>"
 expansion_rules:
   alarm_time: "[{alarm_day:day} ]<alarm_clock>"
   alarm_clock: "[{alarm_period:period} ]({alarm_hour:hour}|{alarm_spoken_hour:hour})[ ]시[ ({alarm_minute:minute}[ ]분|{alarm_half_hour:minute})][에|로|으로]"

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from functools import partial
+from time import monotonic
 
 from homeassistant.components import conversation
 from homeassistant.components.conversation.chat_log import AssistantContent
@@ -17,7 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry, device_registry, entity_registry, floor_registry, intent
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .alarm import async_alarm_response
+from .alarm import AlarmQuestion, async_alarm_response
 from .climate import async_climate_response
 from .correction import (
     TIMER_CONTROL_INTENTS,
@@ -73,6 +74,7 @@ _TARGET_DOMAINS = {
 _TARGET_RETRY_MIN_SCORE = 40
 _TARGET_RETRY_PROMPT = "대상을 찾지 못했어요. 명령을 다시 말해 주세요."
 _TARGET_RETRY_MARKER = object()
+_ALARM_QUESTION_MARKER = object()
 _SCENE_TEMPLATES = {
     "{name} [장면|모드] [활성화|<turn>] [켜|작동|켜줘|켜줄래]",
     "{area}에서 {name} 장면 켜줘",
@@ -193,12 +195,23 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Related files: alarm.py, climate.py, scheduled_control.py, local_tools.py.
         providers = self.entry.options.get(LOCAL_TOOL_PROVIDERS, ())
         speech = None
+        # Resume only the immediately preceding alarm question on the same device.
+        # Related files: alarm.py, responses/ko/alarm.yaml.
+        history = getattr(chat_log, "content", ())[:getattr(chat_log, "turn_start", 0)]
+        previous = history[-1] if history else None
+        pending = previous.native if isinstance(previous, AssistantContent) else None
+        alarm_question = None
+        if isinstance(pending, tuple) and len(pending) == 4 and pending[0] is _ALARM_QUESTION_MARKER:
+            if monotonic() - pending[1] < 120 and pending[2] == (user_input.device_id, user_input.satellite_id):
+                alarm_question = pending[3]
+        if ALARM_PROVIDER in providers and alarm_question is not None:
+            speech = await async_alarm_response(self.hass, user_input, alarm_question)
         # Honor weather LLM priority before the local forecast. Related files: weather.py, fallback.py.
         weather_llm_first = self.entry.options.get(LLM_FIRST, False) and weather_priority_selected(self.entry.options)
         weather_query = is_weather_query(user_input.text)
         if weather_llm_first and not weather_query:
             weather_query = await async_matches_weather(self.hass, user_input.text)
-        if not (weather_llm_first and weather_query):
+        if speech is None and not (weather_llm_first and weather_query):
             speech = await async_weather_response(self.hass, user_input, providers, self.entry.options.get("default_weather_provider"))
         if ALARM_PROVIDER in providers:
             if speech is None:
@@ -216,6 +229,20 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 self.hass, user_input, self._correction_targets, self.entry.options,
             )
         if speech is not None:
+            if isinstance(speech, AlarmQuestion):
+                if not hasattr(chat_log, "async_add_assistant_content_without_tools"):
+                    speech = speech.speech
+                else:
+                    chat_log.async_add_assistant_content_without_tools(
+                        AssistantContent(
+                            agent_id=user_input.agent_id,
+                            content=speech.speech,
+                            native=(_ALARM_QUESTION_MARKER, monotonic(), (user_input.device_id, user_input.satellite_id), speech),
+                        )
+                    )
+                    response = intent.IntentResponse(language=user_input.language)
+                    response.async_set_speech(speech.speech)
+                    return conversation.ConversationResult(response, chat_log.conversation_id, continue_conversation=True)
             response = intent.IntentResponse(language=user_input.language)
             response.async_set_speech(speech)
             return conversation.ConversationResult(response, chat_log.conversation_id)

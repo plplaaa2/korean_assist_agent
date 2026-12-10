@@ -1,6 +1,8 @@
 """Match Korean clock alarms and call Assist Alarm. Related files: local_tools.py, sentences/ko/alarm/."""
 
 import logging
+import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
@@ -28,6 +30,17 @@ _WEEK_GROUPS = {
     "weekend": ["sat", "sun"],
 }
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "alarm"
+
+
+# Keep only validated alarm slots while requesting one missing value.
+# Related files: conversation.py, responses/ko/alarm.yaml.
+@dataclass(frozen=True)
+class AlarmQuestion:
+    speech: str
+    name: str
+    slots: dict
+    field: str
+    failures: int = 0
 
 
 @cache
@@ -101,7 +114,8 @@ async def _async_cancel_alarm(
     alarm: datetime,
     *,
     match_date: bool,
-) -> str:
+    slots: dict | None = None,
+) -> str | AlarmQuestion:
     matches = []
     for job in jobs:
         scheduled = datetime.fromisoformat(job["execute_at_local"]).astimezone(alarm.tzinfo)
@@ -113,7 +127,7 @@ async def _async_cancel_alarm(
         return response("alarm", "cancel_missing")
     if len(matches) != 1:
         if not match_date:
-            return response("alarm", "cancel_ambiguous_date")
+            return AlarmQuestion(response("alarm", "ask_date"), "KoreanAssistCancelAlarm", slots or {}, "day")
         return response("alarm", "cancel_ambiguous")
     job = matches[0]
     if job.get("weekdays"):
@@ -127,19 +141,48 @@ async def _async_cancel_alarm(
 
 
 async def async_alarm_response(
-    hass: HomeAssistant, request: ConversationInput
-) -> str | None:
+    hass: HomeAssistant, request: ConversationInput, question: AlarmQuestion | None = None,
+) -> str | AlarmQuestion | None:
     """Return speech for owned alarm requests, or None for other requests."""
-    match = await hass.async_add_executor_job(_recognize_alarm, request.text)
-    if match is None:
-        return None
     await hass.async_add_executor_job(load_responses)
-    name = match.intent.name
+    if question is None:
+        match = await hass.async_add_executor_job(_recognize_alarm, request.text)
+        if match is None:
+            return None
+        name = match.intent.name
+        slots = {entity.name: entity.value for entity in match.entities_list}
+    else:
+        text = request.text.strip()
+        if text in ("취소", "그만", "아니", "됐어", "그만해"):
+            return response("alarm", "conversation_cancelled")
+        # An explicit new alarm command starts a fresh request.
+        # Related files: conversation.py, sentences/ko/alarm/.
+        if "알람" in text or "알랑" in text:
+            return await async_alarm_response(hass, request)
+        if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
+            return None
+        slots = dict(question.slots)
+        name = question.name
+        if question.field == "period" and text in ("오전", "아침", "새벽", "오후", "낮", "저녁"):
+            slots["period"] = "am" if text in ("오전", "아침", "새벽") else "pm"
+        elif question.field == "day" and text in ("오늘", "내일", "모레"):
+            slots["day"] = {"오늘": 0, "내일": 1, "모레": 2}[text]
+        elif question.field == "hour":
+            match = await hass.async_add_executor_job(_recognize_alarm, f"{text} 알람 설정")
+            if match is not None:
+                slots.update({entity.name: entity.value for entity in match.entities_list})
+        if question.field not in slots:
+            if question.failures:
+                return response("alarm", "conversation_failed")
+            return AlarmQuestion(response("alarm", "retry_answer"), name, slots, question.field, 1)
     arguments = {}
     alarm = None
-    slots = {entity.name: entity.value for entity in match.entities_list}
-    if name == "KoreanAssistCancelAlarm" and "hour" not in slots:
-        return response("alarm", "cancel_ask_time")
+    if name in ("KoreanAssistCreateAlarm", "KoreanAssistCreateWeeklyAlarm", "KoreanAssistCancelAlarm"):
+        if "hour" not in slots:
+            key = "ask_cancel_time" if name == "KoreanAssistCancelAlarm" else "ask_time"
+            return AlarmQuestion(response("alarm", key), name, slots, "hour")
+        if 1 <= int(slots["hour"]) <= 12 and "period" not in slots:
+            return AlarmQuestion(response("alarm", "ask_period"), name, slots, "period")
     # Leave incomplete creation requests to the existing fallback. Related file: conversation.py.
     try:
         if name == "KoreanAssistCreateWeeklyAlarm":
@@ -152,6 +195,9 @@ async def async_alarm_response(
             if name == "KoreanAssistCreateAlarm":
                 arguments["execute_at"] = alarm.isoformat()
     except ValueError as error:
+        if str(error) in (response("alarm", "past_time"), response("alarm", "invalid_local_time")):
+            remaining = {key: value for key, value in slots.items() if key not in ("hour", "minute", "period")}
+            return AlarmQuestion(str(error), name, remaining, "hour")
         return str(error) if name == "KoreanAssistCancelAlarm" else None
     try:
         result = await async_call_local_tool(
@@ -170,7 +216,7 @@ async def async_alarm_response(
         jobs = [job for job in result.data["jobs"] if job["state"] == "pending"]
         if name == "KoreanAssistCancelAlarm" and alarm is not None:
             return await _async_cancel_alarm(
-                hass, request, jobs, alarm, match_date="day" in slots
+                hass, request, jobs, alarm, match_date="day" in slots, slots=slots,
             )
         if not jobs:
             return response("alarm", "empty")
