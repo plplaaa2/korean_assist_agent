@@ -1,6 +1,7 @@
 """Verify editable local-tool response catalogs and representative speech."""
 
 from types import SimpleNamespace
+from datetime import timedelta
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 
@@ -78,6 +79,31 @@ class LocalResponseTests(IsolatedAsyncioTestCase):
         with patch.object(weather, "_recognize", return_value=match), patch.object(weather.llm, "async_get_apis", return_value=[], create=True):
             speech = await weather.async_weather_response(Hass(), SimpleNamespace(text="내일 날씨"), ["assist_weather_a", "assist_weather_b"])
         self.assertEqual(speech, "기본 날씨 지역을 설정해 주세요.")
+
+    async def test_weather_combines_available_forecast_fields(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        cases = [
+            ({"condition": "rainy", "templow": 3, "temperature": 7, "precipitation_probability": 60, "precipitation": 5},
+             "내일은 비가 오겠어요. 기온은 최저 3도에서 최고 7도로 예상되며 강수 확률은 60퍼센트, 강수량은 5mm로 예상돼요."),
+            ({"condition": "sunny", "templow": 3, "temperature": 7, "precipitation_probability": 60},
+             "내일은 맑겠어요. 기온은 최저 3도에서 최고 7도로 예상돼요."),
+            ({"condition": "rainy", "templow": 0, "precipitation_probability": 0},
+             "내일은 비가 오겠어요. 기온은 최저 0도로 예상되며 강수 확률은 0퍼센트로 예상돼요."),
+            ({"condition": "rainy", "temperature": 7, "precipitation": 0},
+             "내일은 비가 오겠어요. 기온은 최고 7도로 예상되며 강수량은 0mm로 예상돼요."),
+            ({"condition": "rainy", "temperature": 7}, "내일은 비가 오겠어요. 기온은 최고 7도로 예상돼요."),
+            ({"condition": "rainy", "precipitation_probability": 60}, "내일은 비가 오겠어요. 강수 확률은 60퍼센트로 예상돼요."),
+        ]
+        match = SimpleNamespace(entities_list=[])
+        for forecast, expected in cases:
+            async def call(*args):
+                return SimpleNamespace(error=False, data={"forecast_daily": [forecast], "current": {"temperature_unit": "도", "precipitation_unit": "mm"}})
+            with self.subTest(forecast=forecast), patch.object(weather, "_recognize", return_value=match), patch.object(weather.llm, "async_get_apis", return_value=[], create=True), patch.object(weather, "async_call_local_tool", call), patch.object(weather, "_forecast_date", return_value=weather.dt_util.now().date() + timedelta(days=1)):
+                speech = await weather.async_weather_response(Hass(), SimpleNamespace(text="내일 날씨"), ["assist_weather_a"])
+                self.assertEqual(speech, expected)
 
     async def test_history_missing_device_wording(self):
         class Hass:

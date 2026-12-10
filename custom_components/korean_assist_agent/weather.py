@@ -92,16 +92,31 @@ async def async_weather_response(hass, request, providers, default_provider=None
         if condition_key not in load_responses()["weather"]:
             condition_key = "condition_unknown"
         parts = [response("weather", "condition", condition=response("weather", condition_key))]
-        unit = result.data.get("current", {}).get("temperature_unit", "")
-        for key, label in (("templow", "low_temperature"), ("temperature", "high_temperature")):
-            if forecast.get(key) is not None:
-                parts.append(response("weather", label, value=forecast[key], unit=unit))
-        if condition in _RAIN:
-            if forecast.get("precipitation_probability") is not None:
-                parts.append(response("weather", "rain_probability", value=forecast["precipitation_probability"]))
-            if forecast.get("precipitation") is not None:
-                rain_unit = result.data.get("current", {}).get("precipitation_unit", "")
-                parts.append(response("weather", "precipitation", value=forecast["precipitation"], unit=rain_unit))
+        # Connect temperature and available rain data in one forecast sentence.
+        # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+        current = result.data.get("current", {})
+        unit = current.get("temperature_unit", "")
+        low, high = forecast.get("templow"), forecast.get("temperature")
+        temperature = None
+        if low is not None and high is not None:
+            temperature = response("weather", "temperature_range", low=low, high=high, unit=unit)
+        elif low is not None:
+            temperature = response("weather", "low_temperature", value=low, unit=unit)
+        elif high is not None:
+            temperature = response("weather", "high_temperature", value=high, unit=unit)
+        probability = forecast.get("precipitation_probability") if condition in _RAIN else None
+        amount = forecast.get("precipitation") if condition in _RAIN else None
+        has_rain_data = probability is not None or amount is not None
+        if temperature:
+            ending = "temperature_connect" if has_rain_data else "temperature_end"
+            parts.append(response("weather", ending, temperature=temperature))
+        rain_unit = current.get("precipitation_unit", "")
+        if probability is not None and amount is not None:
+            parts.append(response("weather", "rain_summary", probability=probability, amount=amount, unit=rain_unit))
+        elif probability is not None:
+            parts.append(response("weather", "rain_probability", value=probability))
+        elif amount is not None:
+            parts.append(response("weather", "precipitation", value=amount, unit=rain_unit))
         return " ".join(parts)
     except Exception as error:
         _LOGGER.warning("Local weather tool failed (%s)", type(error).__name__)
