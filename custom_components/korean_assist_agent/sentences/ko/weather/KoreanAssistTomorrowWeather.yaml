@@ -1,0 +1,16 @@
+language: ko
+intents:
+  KoreanAssistTomorrowWeather:
+    data:
+      - sentences:
+          - "내일 [<location>]날씨[가|는] [<weather_question>]"
+          - "내일 [<location>]일기 예보[를] [<weather_question>]"
+          - "내일 [<location>]비[가] (와|와요|오니|오나요|올까|올까요|오나|오겠어|오겠어요)"
+          - "{location} 내일 날씨[가|는] [<weather_question>]"
+          - "{location} 내일 비[가] (와|와요|오니|오나요|올까|올까요|오나|오겠어|오겠어요)"
+expansion_rules:
+  location: "{location} "
+  weather_question: "(어때|어때요|어떨까|어떨까요|어떤가요|뭐야|알려[[ ](줘|주세요|줄래)]|말해[[ ](줘|주세요|줄래)]|궁금해|궁금해요)"
+lists:
+  location:
+    wildcard: true

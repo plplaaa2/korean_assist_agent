@@ -34,6 +34,7 @@ from .correction import (
 )
 from .fallback import async_fallback_agents, is_weather_query
 from .scheduled_control import async_scheduled_control_response
+from .weather import async_matches_weather, async_weather_response
 from .settings import (
     ALARM_PROVIDER,
     CLIMATE_PROVIDER,
@@ -190,8 +191,16 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Related files: alarm.py, climate.py, scheduled_control.py, local_tools.py.
         providers = self.entry.options.get(LOCAL_TOOL_PROVIDERS, ())
         speech = None
+        # Honor weather LLM priority before the local forecast. Related files: weather.py, fallback.py.
+        weather_llm_first = self.entry.options.get(LLM_FIRST, False) and weather_priority_selected(self.entry.options)
+        weather_query = is_weather_query(user_input.text)
+        if weather_llm_first and not weather_query:
+            weather_query = await async_matches_weather(self.hass, user_input.text)
+        if not (weather_llm_first and weather_query):
+            speech = await async_weather_response(self.hass, user_input, providers, self.entry.options.get("default_weather_provider"))
         if ALARM_PROVIDER in providers:
-            speech = await async_alarm_response(self.hass, user_input)
+            if speech is None:
+                speech = await async_alarm_response(self.hass, user_input)
         if speech is None and CLIMATE_PROVIDER in providers:
             speech = await async_climate_response(
                 self.hass, user_input, self._correction_targets, self.entry.options,
@@ -289,7 +298,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         if (
             options.get(LLM_FIRST, False)
             and weather_priority_selected(options)
-            and is_weather_query(user_input.text)
+            and weather_query
         ):
             selected = options.get(FALLBACK_AGENT)
             reason = "agent_unavailable"
@@ -310,6 +319,11 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                         self._add_correction_debug(llm_result.response, {"llm_first": WEATHER_QUERY})
                         return finish(llm_result, "llm_first")
             steps.append({"stage": "llm_to_local_fallback", "reason": reason})
+            speech = await async_weather_response(self.hass, user_input, providers, options.get("default_weather_provider"))
+            if speech is not None:
+                response = intent.IntentResponse(language=user_input.language)
+                response.async_set_speech(speech)
+                return conversation.ConversationResult(response, chat_log.conversation_id)
             result = await traced_converse(text=user_input.text)
             self._add_correction_debug(
                 result.response, {"llm_first": WEATHER_QUERY, "llm_to_local_fallback": reason}
