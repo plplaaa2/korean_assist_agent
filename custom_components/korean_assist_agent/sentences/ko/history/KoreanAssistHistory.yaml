@@ -1,0 +1,19 @@
+language: ko
+intents:
+  KoreanAssistHistoryState:
+    data:
+      - sentences:
+          - "{target}[이|가|은|는] (마지막으로|최근에) [상태가 ](언제 바뀌었어|언제 바뀌었나요|언제 바뀌었니|바뀐 게 언제야|바뀐 게 언제인가요|바뀐 시간 알려줘)"
+          - "{target}[이|가|은|는] (마지막으로|최근에) 상태[가] 바뀐 게 (언제야|언제인가요)"
+          - "{target}[이|가|은|는] (마지막으로|최근에) 언제 (켜졌어|꺼졌어|열렸어|닫혔어|켜졌나요|꺼졌나요|열렸나요|닫혔나요)"
+  KoreanAssistHistoryDisconnect:
+    data:
+      - sentences:
+          - "{target}[이|가|은|는] (마지막으로|최근에) 언제 (끊겼어|끊겼나요|연결이 끊겼어|연결이 끊겼나요|오프라인이 됐어|오프라인이 됐나요)"
+  KoreanAssistHistoryReconnect:
+    data:
+      - sentences:
+          - "{target}[이|가|은|는] (마지막으로|최근에) 언제 (다시 연결됐어|다시 연결됐나요|연결됐어|연결됐나요|온라인이 됐어|온라인이 됐나요)"
+lists:
+  target:
+    wildcard: true

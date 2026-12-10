@@ -33,6 +33,7 @@ from .correction import (
     timer_request_correction,
 )
 from .fallback import async_fallback_agents, is_weather_query
+from .history import async_history_response
 from .scheduled_control import async_scheduled_control_response
 from .weather import async_matches_weather, async_weather_response
 from .settings import (
@@ -42,6 +43,7 @@ from .settings import (
     AREA_THRESHOLD,
     DEBUG,
     FALLBACK_AGENT,
+    HISTORY_PROVIDER,
     LLM_FIRST,
     LOCAL_TOOL_PROVIDERS,
     MASTER,
@@ -207,6 +209,10 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             )
         if speech is None and SCHEDULED_CONTROL_PROVIDER in providers:
             speech = await async_scheduled_control_response(
+                self.hass, user_input, self._correction_targets, self.entry.options,
+            )
+        if speech is None and HISTORY_PROVIDER in providers:
+            speech = await async_history_response(
                 self.hass, user_input, self._correction_targets, self.entry.options,
             )
         if speech is not None:

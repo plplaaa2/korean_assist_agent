@@ -1,7 +1,7 @@
 """Handle local tomorrow forecasts. Related files: conversation.py, local_tools.py, sentences/ko/weather/."""
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
 
@@ -33,6 +33,15 @@ def _intents():
 
 def _recognize(text):
     return recognize(text, _intents())
+
+
+# Accept both HA datetime objects and serialized timestamps. Related file: tests/test_weather_history.py.
+def _forecast_date(value):
+    if isinstance(value, datetime):
+        return dt_util.as_local(value).date()
+    if isinstance(value, str) and (parsed := dt_util.parse_datetime(value)):
+        return dt_util.as_local(parsed).date()
+    return None
 
 
 async def async_matches_weather(hass, text):
@@ -81,8 +90,7 @@ async def async_weather_response(hass, request, providers, default_provider=None
             return "날씨를 조회할 수 없어요."
         tomorrow = dt_util.now().date() + timedelta(days=1)
         forecast = next((item for item in result.data.get("forecast_daily", [])
-                         if (date := dt_util.parse_datetime(item.get("datetime", "")))
-                         and dt_util.as_local(date).date() == tomorrow), None)
+                         if _forecast_date(item.get("datetime")) == tomorrow), None)
         if forecast is None:
             return "내일 날씨 예보를 조회할 수 없어요."
         condition = forecast.get("condition")
@@ -99,5 +107,5 @@ async def async_weather_response(hass, request, providers, default_provider=None
                 parts.append(f"예상 강수량은 {forecast['precipitation']}{rain_unit}예요.")
         return " ".join(parts)
     except Exception as error:
-        _LOGGER.debug("Local weather tool failed (%s)", type(error).__name__)
+        _LOGGER.warning("Local weather tool failed (%s)", type(error).__name__)
         return "내일 날씨 예보를 조회할 수 없어요."

@@ -21,10 +21,12 @@ LOCAL_TOOL_PROVIDERS = "local_tool_providers"
 ALARM_PROVIDER = "assist_alarms"
 CLIMATE_PROVIDER = "assist_climate"
 SCHEDULED_CONTROL_PROVIDER = "assist_devices"
+HISTORY_PROVIDER = "assist_history"
 LOCAL_PROVIDER_LABELS = {
     ALARM_PROVIDER: "Assist Alarm",
     CLIMATE_PROVIDER: "Assist Climate",
     SCHEDULED_CONTROL_PROVIDER: "Assist Scheduled Control",
+    HISTORY_PROVIDER: "Assist History",
 }
 WEATHER_QUERY = "weather"
 SCORE_CHOICES = tuple(range(50, 96, 5))
