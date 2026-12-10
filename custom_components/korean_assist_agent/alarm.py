@@ -28,7 +28,17 @@ _TOOLS = {
 _WEEK_GROUPS = {
     "weekdays": ["mon", "tue", "wed", "thu", "fri"],
     "weekend": ["sat", "sun"],
+    "daily": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
 }
+_WEEKDAY_NAMES = {
+    "월요일": "mon", "화요일": "tue", "수요일": "wed", "목요일": "thu",
+    "금요일": "fri", "토요일": "sat", "일요일": "sun",
+}
+_WEEKDAY_ORDER = tuple(_WEEKDAY_NAMES.values())
+_WEEKDAY_TOKEN = "(?:월요일|화요일|수요일|목요일|금요일|토요일|일요일)"
+_WEEKDAY_LIST = re.compile(
+    rf"{_WEEKDAY_TOKEN}(?:(?:\s*(?:,|과|와|이랑|랑|하고|및)\s*|\s+){_WEEKDAY_TOKEN})*"
+)
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "alarm"
 
 
@@ -68,6 +78,26 @@ def _load_intents() -> Intents:
 def _recognize_alarm(text: str):
     """Recognize numeric slots and common spoken Korean hour forms."""
     return recognize(text, _load_intents())
+
+
+# Accept only complete weekday lists; never infer a range or silently discard words.
+# Related files: KoreanAssistCreateWeeklyAlarm.yaml, responses/ko/alarm.yaml.
+def _parse_weekdays(text: str) -> list[str] | None:
+    text = text.strip()
+    if text.startswith("매주 "):
+        text = text[3:].strip()
+    if text.endswith("마다"):
+        text = text[:-2].strip()
+    if text == "평일":
+        return list(_WEEK_GROUPS["weekdays"])
+    if text == "주말":
+        return list(_WEEK_GROUPS["weekend"])
+    if text == "매일":
+        return list(_WEEKDAY_ORDER)
+    if not _WEEKDAY_LIST.fullmatch(text):
+        return None
+    selected = {_WEEKDAY_NAMES[match.group()] for match in re.finditer(_WEEKDAY_TOKEN, text)}
+    return [day for day in _WEEKDAY_ORDER if day in selected]
 
 
 # Reuse clock slots across alarm schedules. Related files: KoreanAssistCreateAlarm.yaml, KoreanAssistCreateWeeklyAlarm.yaml.
@@ -167,6 +197,10 @@ async def async_alarm_response(
             slots["period"] = "am" if text in ("오전", "아침", "새벽") else "pm"
         elif question.field == "day" and text in ("오늘", "내일", "모레"):
             slots["day"] = {"오늘": 0, "내일": 1, "모레": 2}[text]
+        elif question.field == "weekdays":
+            weekdays = _parse_weekdays(text)
+            if weekdays:
+                slots["weekdays"] = weekdays
         elif question.field == "hour":
             match = await hass.async_add_executor_job(_recognize_alarm, f"{text} 알람 설정")
             if match is not None:
@@ -174,21 +208,36 @@ async def async_alarm_response(
         if question.field not in slots:
             if question.failures:
                 return response("alarm", "conversation_failed")
-            return AlarmQuestion(response("alarm", "retry_answer"), name, slots, question.field, 1)
+            key = "retry_weekdays" if question.field == "weekdays" else "retry_answer"
+            return AlarmQuestion(response("alarm", key), name, slots, question.field, 1)
     arguments = {}
     alarm = None
+    if name == "KoreanAssistCreateWeeklyAlarm" and "weekdays" not in slots:
+        if "week_group" in slots:
+            slots["weekdays"] = list(_WEEK_GROUPS[slots["week_group"]])
+        elif "weekday_text" in slots:
+            slots["weekdays"] = _parse_weekdays(slots.pop("weekday_text"))
+        if not slots.get("weekdays"):
+            slots.pop("weekdays", None)
+            return AlarmQuestion(response("alarm", "ask_weekdays"), name, slots, "weekdays")
     if name in ("KoreanAssistCreateAlarm", "KoreanAssistCreateWeeklyAlarm", "KoreanAssistCancelAlarm"):
         if "hour" not in slots:
             key = "ask_cancel_time" if name == "KoreanAssistCancelAlarm" else "ask_time"
             return AlarmQuestion(response("alarm", key), name, slots, "hour")
         if 1 <= int(slots["hour"]) <= 12 and "period" not in slots:
             return AlarmQuestion(response("alarm", "ask_period"), name, slots, "period")
-    # Leave incomplete creation requests to the existing fallback. Related file: conversation.py.
+    # Submit a weekly rule only after the weekdays and clock are complete.
+    # Related files: conversation.py, responses/ko/alarm.yaml.
     try:
         if name == "KoreanAssistCreateWeeklyAlarm":
             hour, minute = alarm_clock(slots)
-            label = response("alarm", slots["week_group"])
-            weekdays = _WEEK_GROUPS[slots["week_group"]]
+            weekdays = slots["weekdays"]
+            label = (
+                response("alarm", slots["week_group"]) if "week_group" in slots
+                else response("alarm", "weekday_separator").join(
+                    response("alarm", f"day_{day}") for day in weekdays
+                )
+            )
             arguments = {"weekdays": weekdays, "at_time": f"{hour:02d}:{minute:02d}"}
         elif name in ("KoreanAssistCreateAlarm", "KoreanAssistCancelAlarm"):
             alarm = _alarm_time(dt_util.now(), slots)
