@@ -33,11 +33,15 @@ _WEEK_GROUPS = {
 _WEEKDAY_NAMES = {
     "월요일": "mon", "화요일": "tue", "수요일": "wed", "목요일": "thu",
     "금요일": "fri", "토요일": "sat", "일요일": "sun",
+    "월": "mon", "화": "tue", "수": "wed", "목": "thu",
+    "금": "fri", "토": "sat", "일": "sun",
 }
-_WEEKDAY_ORDER = tuple(_WEEKDAY_NAMES.values())
-_WEEKDAY_TOKEN = "(?:월요일|화요일|수요일|목요일|금요일|토요일|일요일)"
+# Parse full and abbreviated weekday names in canonical order.
+# Related files: KoreanAssistCreateWeeklyAlarm.yaml, responses/ko/alarm.yaml.
+_WEEKDAY_ORDER = tuple(_WEEK_GROUPS["daily"])
+_WEEKDAY_TOKEN = "(?:월요일|화요일|수요일|목요일|금요일|토요일|일요일|[월화수목금토일])"
 _WEEKDAY_LIST = re.compile(
-    rf"{_WEEKDAY_TOKEN}(?:(?:\s*(?:,|과|와|이랑|랑|하고|및)\s*|\s+){_WEEKDAY_TOKEN})*"
+    rf"{_WEEKDAY_TOKEN}(?:\s*(?:,|과|와|이랑|랑|하고|및)?\s*{_WEEKDAY_TOKEN})*"
 )
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "alarm"
 
