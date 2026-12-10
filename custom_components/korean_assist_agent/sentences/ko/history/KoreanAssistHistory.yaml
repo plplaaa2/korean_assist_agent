@@ -34,7 +34,7 @@ intents:
   KoreanAssistHistoryDetected:
     data:
       - sentences:
-          - "{target}[이|가|은|는] [(마지막으로|최근에) ]언제 [(재실|움직임|동작|모션) ]감지[ ](됐어|됐니|됐나요|되었어|되었나요)"
+          - "{target}[이|가|은|는] [(마지막으로|최근에) ]언제 [(재실|움직임|동작|모션) ]감지[ ](됐어|됐니|됐나요|되었어|되었나요|했어|했니|했나요)"
           - "{target}[의] [(재실|움직임|동작|모션) ]감지[가] [(마지막으로|최근에) ]언제 (됐어|됐니|됐나요|되었어|되었나요)"
   KoreanAssistHistoryDetectionCleared:
     data:

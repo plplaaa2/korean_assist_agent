@@ -29,7 +29,7 @@ class HistoryTests(IsolatedAsyncioTestCase):
 
         target = Target("name", "binary_sensor.test", ("서재 센서",), frozenset({"binary_sensor"}))
         for kind in ("motion", "presence", "occupancy"):
-            for text, wanted in (("서재 센서 언제 감지됐어", "on"), ("서재 센서 언제 모션 감지 됐어", "on"), ("서재 센서 감지가 언제 해제됐어", "off")):
+            for text, wanted in (("서재 센서 언제 감지됐어", "on"), ("서재 센서 언제 모션 감지 됐어", "on"), ("서재 센서 언제 모션 감지했어", "on"), ("서재 센서 언제 모션 감지 했어", "on"), ("서재 센서 감지가 언제 해제됐어", "off")):
                 with self.subTest(kind=kind, text=text):
                     lookup = AsyncMock(return_value=(None, False))
                     with patch.object(history, "_find_change", lookup):
