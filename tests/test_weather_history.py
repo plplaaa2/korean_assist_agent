@@ -17,6 +17,33 @@ class WeatherTimestampTests(TestCase):
 
 
 class HistoryTests(IsolatedAsyncioTestCase):
+    # Keep detected and cleared questions scoped to motion/presence sensors.
+    # Related files: history.py, sentences/ko/history/, responses/ko/history.yaml.
+    async def test_motion_presence_history_detection_and_clear(self):
+        class Hass:
+            def __init__(self, kind):
+                self.states = SimpleNamespace(get=lambda entity_id: SimpleNamespace(domain="binary_sensor", attributes={"device_class": kind}))
+
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        target = Target("name", "binary_sensor.test", ("서재 센서",), frozenset({"binary_sensor"}))
+        for kind in ("motion", "presence", "occupancy"):
+            for text, wanted in (("서재 센서 언제 감지됐어", "on"), ("서재 센서 감지가 언제 해제됐어", "off")):
+                with self.subTest(kind=kind, text=text):
+                    lookup = AsyncMock(return_value=(None, False))
+                    with patch.object(history, "_find_change", lookup):
+                        result = await history.async_history_response(Hass(kind), SimpleNamespace(text=text), lambda: [target], {})
+                    self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+                    self.assertEqual(lookup.await_args.args[4], wanted)
+                    self.assertEqual(lookup.await_args.args[5], {"on", "off"})
+
+        lookup = AsyncMock()
+        with patch.object(history, "_find_change", lookup):
+            result = await history.async_history_response(Hass("door"), SimpleNamespace(text="서재 센서 언제 감지됐어"), lambda: [target], {})
+        self.assertEqual(result, "해당 기기는 재실 또는 움직임 감지 센서가 아니에요.")
+        lookup.assert_not_awaited()
+
     # Check named person queries and keep named zones out of the supported states.
     # Related files: history.py, sentences/ko/history/, responses/ko/history.yaml.
     async def test_person_history_home_and_away(self):

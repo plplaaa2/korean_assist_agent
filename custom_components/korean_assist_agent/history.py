@@ -19,6 +19,7 @@ _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "history" / "KoreanAss
 _UNKNOWN = {"unknown", "unavailable"}
 _OPEN_CLASSES = {"door", "window", "opening", "garage_door"}
 _DETECTION_CLASSES = {"motion", "occupancy", "presence", "smoke", "gas", "moisture", "vibration", "sound", "moving"}
+_PRESENCE_MOTION_CLASSES = {"motion", "occupancy", "presence"}
 # Correct only a time question ending, and verify the exact exposed opening target.
 # Related files: local_tools.py, conversation.py, sentences/ko/history/.
 _MISHEARD_CLOSE = re.compile(r"(?<=\s)(?:다쳤어|다혔어)(?=[.!?。！？]*\s*$)")
@@ -44,6 +45,11 @@ def _state_label(state, value):
     if state.domain == "binary_sensor":
         if device_class in _OPEN_CLASSES:
             return response("history", {"on": "open", "off": "closed"}[value]) if value in ("on", "off") else None
+        # Keep motion and presence responses specific to the sensor class.
+        # Related files: responses/ko/history.yaml, sentences/ko/history/.
+        if device_class in _PRESENCE_MOTION_CLASSES and value in ("on", "off"):
+            kind = "motion" if device_class == "motion" else "presence"
+            return response("history", f"{kind}_{'detected' if value == 'on' else 'cleared'}")
         if device_class in _DETECTION_CLASSES:
             return response("history", {"on": "detected", "off": "cleared"}[value]) if value in ("on", "off") else None
     if state.domain == "cover":
@@ -195,7 +201,9 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
     slots = {entity.name: entity.value for entity in match.entities_list}
     all_targets = targets()
     person_intents = {"KoreanAssistHistoryPersonHome": "home", "KoreanAssistHistoryPersonAway": "not_home"}
+    detection_intents = {"KoreanAssistHistoryDetected": "on", "KoreanAssistHistoryDetectionCleared": "off"}
     domains = (frozenset({"person"}) if match.intent.name in person_intents else
+               frozenset({"binary_sensor"}) if match.intent.name in detection_intents else
                frozenset(domain for target in all_targets if target.kind == "name" for domain in target.domains))
     candidates = corrected_candidates if corrected_candidates is not None else corrected_local_targets(slots["target"], all_targets, domains, options)
     if not candidates:
@@ -206,10 +214,14 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
     state = hass.states.get(target.identity)
     if state is None:
         return response("history", "missing_device")
+    if match.intent.name in detection_intents and (
+        state.domain != "binary_sensor" or state.attributes.get("device_class") not in _PRESENCE_MOTION_CLASSES
+    ):
+        return response("history", "unsupported_detection")
     mode = {"KoreanAssistHistoryDisconnect": "disconnect", "KoreanAssistHistoryReconnect": "reconnect"}.get(match.intent.name, "state")
     if mode == "state" and _numeric_sensor(state):
         return response("history", "numeric_sensor")
-    wanted = person_intents.get(match.intent.name) or _wanted_state(corrected_text, state)
+    wanted = person_intents.get(match.intent.name) or detection_intents.get(match.intent.name) or _wanted_state(corrected_text, state)
     try:
         state_values = ("home", "not_home") if state.domain == "person" else ("on", "off", "open", "closed")
         supported_states = {value for value in state_values if _state_label(state, value)}
