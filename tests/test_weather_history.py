@@ -1,0 +1,242 @@
+"""Regression tests for weather timestamps and recent history lookup."""
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import AsyncMock, patch
+
+from custom_components.korean_assist_agent import history, weather
+from custom_components.korean_assist_agent.correction import Target
+from custom_components.korean_assist_agent.settings import MASTER, SPACING
+
+
+class WeatherTimestampTests(TestCase):
+    def test_accepts_datetime_and_string(self):
+        stamp = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
+        self.assertEqual(weather._forecast_date(stamp), weather._forecast_date(stamp.isoformat()))
+
+
+class HistoryTests(IsolatedAsyncioTestCase):
+    # Keep detected and cleared questions scoped to motion/presence sensors.
+    # Related files: history.py, sentences/ko/history/, responses/ko/history.yaml.
+    async def test_motion_presence_history_detection_and_clear(self):
+        class Hass:
+            def __init__(self, kind):
+                self.states = SimpleNamespace(get=lambda entity_id: SimpleNamespace(domain="binary_sensor", attributes={"device_class": kind}))
+
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        target = Target("name", "binary_sensor.test", ("서재 센서",), frozenset({"binary_sensor"}))
+        for kind in ("motion", "moving", "presence", "occupancy", "moisture", "smoke", "gas", "vibration", "sound"):
+            for text, wanted in (("서재 센서 언제 감지됐어", "on"), ("서재 센서 감지가 언제 해제됐어", "off")):
+                with self.subTest(kind=kind, text=text):
+                    lookup = AsyncMock(return_value=(None, False))
+                    with patch.object(history, "_find_change", lookup):
+                        result = await history.async_history_response(Hass(kind), SimpleNamespace(text=text), lambda: [target], {})
+                    self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+                    self.assertEqual(lookup.await_args.args[4], wanted)
+                    self.assertEqual(lookup.await_args.args[5], {"on", "off"})
+
+        lookup = AsyncMock()
+        with patch.object(history, "_find_change", lookup):
+            result = await history.async_history_response(Hass("door"), SimpleNamespace(text="서재 센서 언제 감지됐어"), lambda: [target], {})
+        self.assertEqual(result, "해당 기기는 지원되는 감지 센서가 아니에요.")
+        lookup.assert_not_awaited()
+
+        for text, kind in (("서재 센서 언제 모션 감지 됐어", "motion"),
+                           ("서재 센서 언제 모션 감지했어", "motion"),
+                           ("서재 센서 언제 모션 감지 했어", "motion"),
+                           ("서재 센서 언제 누수 감지했어", "moisture")):
+            lookup = AsyncMock(return_value=(None, False))
+            with self.subTest(text=text), patch.object(history, "_find_change", lookup):
+                result = await history.async_history_response(Hass(kind), SimpleNamespace(text=text), lambda: [target], {})
+            self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+            self.assertEqual(lookup.await_args.args[4], "on")
+
+        lookup = AsyncMock()
+        with patch.object(history, "_find_change", lookup):
+            result = await history.async_history_response(Hass("motion"), SimpleNamespace(text="서재 센서 언제 누수 감지했어"), lambda: [target], {})
+        self.assertEqual(result, "말씀하신 감지 유형이 해당 센서와 일치하지 않아요.")
+        lookup.assert_not_awaited()
+
+    # Check named person queries and keep named zones out of the supported states.
+    # Related files: history.py, sentences/ko/history/, responses/ko/history.yaml.
+    async def test_person_history_home_and_away(self):
+        class Hass:
+            states = SimpleNamespace(get=lambda entity_id: SimpleNamespace(domain="person", attributes={}))
+
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        target = Target("name", "person.test", ("철수",), frozenset({"person"}))
+        for text, wanted in (("철수 언제 집에 왔어", "home"), ("철수 언제 나갔어", "not_home")):
+            with self.subTest(text=text):
+                lookup = AsyncMock(return_value=(None, False))
+                with patch.object(history, "_find_change", lookup):
+                    result = await history.async_history_response(Hass(), SimpleNamespace(text=text), lambda: [target], {})
+                self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+                self.assertEqual(lookup.await_args.args[4], wanted)
+                self.assertEqual(lookup.await_args.args[5], {"home", "not_home"})
+
+    # Limit phonetic corrections to one exact exposed opening target.
+    # Related files: history.py, conversation.py.
+    async def test_misheard_close_requires_enabled_unique_opening_target(self):
+        class Hass:
+            def __init__(self, state):
+                self.states = SimpleNamespace(get=lambda entity_id: state)
+
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        cover = Target("name", "cover.blind", ("우측 블라인드",), frozenset({"cover"}))
+        state = SimpleNamespace(domain="cover", attributes={"device_class": "blind"})
+        for ending in ("다쳤어", "다혔어"):
+            with self.subTest(ending=ending):
+                lookup = AsyncMock(return_value=(None, False))
+                diagnostic = []
+                with patch.object(history, "_find_change", lookup):
+                    result = await history.async_history_response(
+                        Hass(state), SimpleNamespace(text=f"우측 블라인드 언제 {ending}"),
+                        lambda: [cover], {MASTER: True, SPACING: True}, diagnostic,
+                    )
+                self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+                self.assertEqual(lookup.await_args.args[4], "closed")
+                self.assertEqual(diagnostic[0]["reason"], "accepted")
+
+        for target_list, state_value, options, expected in (
+            ([cover], state, {MASTER: False, SPACING: True}, None),
+            ([cover], state, {MASTER: True, SPACING: False}, None),
+            ([cover, Target("name", "cover.other", ("우측 블라인드",), frozenset({"cover"}))], state, {MASTER: True}, "해당하는 기기가 여러 대예요. 구역과 기기 이름을 함께 말해 주세요."),
+            ([cover], SimpleNamespace(domain="binary_sensor", attributes={"device_class": "motion"}), {MASTER: True}, None),
+        ):
+            lookup = AsyncMock()
+            with patch.object(history, "_find_change", lookup):
+                result = await history.async_history_response(
+                    Hass(state_value), SimpleNamespace(text="우측 블라인드 언제 다쳤어"),
+                    lambda: target_list, options,
+                )
+            self.assertEqual(result, expected)
+            lookup.assert_not_awaited()
+
+    def test_korean_utterances(self):
+        for phrase in (
+            "보일러 마지막으로 상태가 언제 바뀌었어",
+            "현관문 마지막으로 언제 닫혔어",
+            "보일러 마지막으로 언제 끊겼어",
+            "보일러 마지막으로 언제 다시 연결됐어",
+            "보일러 마지막으로 상태 바뀐 게 언제야",
+            "서재 등 언제 꺼졌어",
+            "서재 등이 언제 켜졌나요",
+            "현관문 언제 열렸어",
+            "현관문 마지막으로 닫힌 게 언제야",
+            "보일러 상태가 언제 바뀌었어",
+            "보일러 언제 끊겼어",
+            "보일러 언제 다시 연결됐어",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIsNotNone(history._recognize(phrase))
+
+    def test_short_questions_preserve_target_and_operation(self):
+        for phrase, expected_target, expected_state in (
+            ("서재 등 언제 꺼졌어", "서재 등", "off"),
+            ("서재 등 꺼진 게 언제야", "서재 등", "off"),
+            ("현관문 마지막으로 열린 게 언제야", "현관문", "on"),
+        ):
+            with self.subTest(phrase=phrase):
+                match = history._recognize(phrase)
+                self.assertIsNotNone(match)
+                slots = {item.name: item.value for item in match.entities_list}
+                self.assertEqual(slots["target"], expected_target)
+                self.assertEqual(history._wanted_state(phrase, SimpleNamespace(domain="binary_sensor")), expected_state)
+
+    def test_ordinary_state_and_control_are_not_history(self):
+        for phrase in ("서재 등 꺼졌어", "서재 등 꺼줘", "현관문 열어줘", "서재 등 켜져 있어"):
+            with self.subTest(phrase=phrase):
+                self.assertIsNone(history._recognize(phrase))
+
+    async def test_reports_latest_state_change_across_unknown_gap(self):
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        async def call(*args):
+            return SimpleNamespace(error=False, data={
+                "initial_state": {"state": "off"},
+                "changes": [
+                    {"state": "on", "at": "first"},
+                    {"state": "on", "at": "attribute"},
+                    {"state": "unavailable", "at": "disconnected"},
+                    {"state": "off", "at": "reconnected"},
+                ], "truncated": False,
+            })
+        with patch.object(history.dt_util, "utcnow", return_value=now), patch.object(history, "async_call_local_tool", call):
+            found, incomplete = await history._find_change(None, None, "switch.test", "state", None, {"on", "off"})
+        self.assertFalse(incomplete)
+        self.assertEqual(found["at"], "reconnected")
+        self.assertTrue(found["uncertain"])
+
+    # Check the gap both within one response and across day boundaries.
+    # Related files: history.py, responses/ko/history.yaml.
+    async def test_state_gap_across_windows_uses_first_confirmed_state(self):
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        calls = []
+        async def call(hass, request, provider, tool, args):
+            calls.append(args)
+            if len(calls) == 1:
+                return SimpleNamespace(error=False, data={"initial_state": {"state": "unknown"},
+                    "changes": [{"state": "closed", "at": "first_confirmed"},
+                                {"state": "unavailable", "at": "lost_again"},
+                                {"state": "closed", "at": "second_confirmed"}], "truncated": False})
+            return SimpleNamespace(error=False, data={"initial_state": {"state": "open"},
+                "changes": [{"state": "unavailable", "at": "lost"}], "truncated": False})
+        with patch.object(history.dt_util, "utcnow", return_value=now), patch.object(history, "async_call_local_tool", call):
+            found, incomplete = await history._find_change(None, None, "cover.test", "state", "closed", {"open", "closed"})
+        self.assertFalse(incomplete)
+        self.assertEqual(found["at"], "first_confirmed")
+        self.assertTrue(found["uncertain"])
+
+    async def test_direct_transition_remains_exact(self):
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        async def call(*args):
+            return SimpleNamespace(error=False, data={"initial_state": {"state": "open"},
+                "changes": [{"state": "closed", "at": "direct"}], "truncated": False})
+        with patch.object(history.dt_util, "utcnow", return_value=now), patch.object(history, "async_call_local_tool", call):
+            found, incomplete = await history._find_change(None, None, "cover.test", "state", "closed", {"open", "closed"})
+        self.assertFalse(incomplete)
+        self.assertEqual(found["at"], "direct")
+        self.assertFalse(found["uncertain"])
+
+    async def test_split_truncated_window_and_search_newest_first(self):
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        calls = []
+        async def call(hass, request, provider, tool, args):
+            start = datetime.fromisoformat(args["start_time"])
+            end = datetime.fromisoformat(args["end_time"])
+            calls.append((start, end))
+            truncated = end - start > timedelta(hours=12)
+            return SimpleNamespace(error=False, data={
+                "initial_state": {"state": "on"},
+                "changes": [{"state": "off", "at": "latest"}], "truncated": truncated,
+            })
+        with patch.object(history.dt_util, "utcnow", return_value=now), patch.object(history, "async_call_local_tool", call):
+            found, incomplete = await history._find_change(None, None, "switch.test", "state", "off", {"on", "off"})
+        self.assertFalse(incomplete)
+        self.assertEqual(found["at"], "latest")
+        self.assertEqual(calls[1][1], now)
+
+    async def test_connectivity_events_ignore_unknown(self):
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        async def call(*args):
+            return SimpleNamespace(error=False, data={
+                "initial_state": {"state": "on"},
+                "changes": [
+                    {"state": "unavailable", "at": "lost"},
+                    {"state": "unknown", "at": "unknown"},
+                    {"state": "off", "at": "not_recovery"},
+                    {"state": "unavailable", "at": "lost_again"},
+                    {"state": "on", "at": "restored"},
+                ], "truncated": False,
+            })
+        with patch.object(history.dt_util, "utcnow", return_value=now), patch.object(history, "async_call_local_tool", call):
+            disconnect, _ = await history._find_change(None, None, "sensor.test", "disconnect", None, set())
+            reconnect, _ = await history._find_change(None, None, "sensor.test", "reconnect", None, set())
+        self.assertEqual(disconnect["at"], "lost_again")
+        self.assertEqual(reconnect["at"], "restored")

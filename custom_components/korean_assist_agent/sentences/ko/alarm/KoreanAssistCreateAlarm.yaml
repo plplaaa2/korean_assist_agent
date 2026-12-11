@@ -5,10 +5,11 @@ intents:
       - sentences:
           - "<alarm_time> (알람|알랑)[을] <set_alarm>"
           - "(알람|알랑)[을] <alarm_time> <set_alarm>"
+          - "(알람|알랑)[을] <set_alarm>"
 expansion_rules:
   alarm_time: "[{alarm_day:day} ]<alarm_clock>"
   alarm_clock: "[{alarm_period:period} ]({alarm_hour:hour}|{alarm_spoken_hour:hour})[ ]시[ ({alarm_minute:minute}[ ]분|{alarm_half_hour:minute})][에|로|으로]"
-  set_alarm: "(설정|예약|(맞춰|설정해|등록해|예약해)[[ ](줘|주세요|줄래)])"
+  set_alarm: "(설정|예약|(맞춰|설정해|등록해|예약해)[[ ](줘|주세요|줄래)]|(맞추고|설정하고|등록하고|예약하고) (싶어|싶어요|싶은데))"
 lists:
   alarm_day:
     values:

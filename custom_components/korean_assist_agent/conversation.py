@@ -1,7 +1,9 @@
 """Delegate Assist requests to the built-in agent. Related files: __init__.py, config_flow.py."""
 
+import re
 from dataclasses import replace
 from functools import partial
+from time import monotonic
 
 from homeassistant.components import conversation
 from homeassistant.components.conversation.chat_log import AssistantContent
@@ -17,7 +19,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry, device_registry, entity_registry, floor_registry, intent
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .alarm import async_alarm_response
+from .alarm import AlarmQuestion, async_alarm_response
 from .climate import async_climate_response
 from .correction import (
     TIMER_CONTROL_INTENTS,
@@ -33,7 +35,9 @@ from .correction import (
     timer_request_correction,
 )
 from .fallback import async_fallback_agents, is_weather_query
-from .scheduled_control import async_scheduled_control_response
+from .history import async_history_response
+from .scheduled_control import ScheduleQuestion, async_scheduled_control_response
+from .weather import async_matches_weather, async_weather_response
 from .settings import (
     ALARM_PROVIDER,
     CLIMATE_PROVIDER,
@@ -41,6 +45,7 @@ from .settings import (
     AREA_THRESHOLD,
     DEBUG,
     FALLBACK_AGENT,
+    HISTORY_PROVIDER,
     LLM_FIRST,
     LOCAL_TOOL_PROVIDERS,
     MASTER,
@@ -70,6 +75,8 @@ _TARGET_DOMAINS = {
 _TARGET_RETRY_MIN_SCORE = 40
 _TARGET_RETRY_PROMPT = "대상을 찾지 못했어요. 명령을 다시 말해 주세요."
 _TARGET_RETRY_MARKER = object()
+_ALARM_QUESTION_MARKER = object()
+_SCHEDULE_QUESTION_MARKER = object()
 _SCENE_TEMPLATES = {
     "{name} [장면|모드] [활성화|<turn>] [켜|작동|켜줘|켜줄래]",
     "{area}에서 {name} 장면 켜줘",
@@ -154,6 +161,33 @@ def _preserves_action_spacing_scope(original: dict, candidate: dict) -> bool:
     )
 
 
+# Recover an explicit all-target action from a failed position interpretation.
+# Related files: correction.py, tests/test_correction.py.
+def _preserves_failed_all_action(original: dict, candidate: dict, expected: tuple[str, ...] | None) -> bool:
+    if original.get("match") or original.get("targets") or not expected:
+        return False
+    if not candidate.get("match") or candidate.get("unmatched_slots"):
+        return False
+    unmatched = original.get("unmatched_slots", {})
+    if set(unmatched) != {"position"} or not isinstance(unmatched["position"], str):
+        return False
+    quantifier = unmatched["position"].strip()
+    if quantifier not in {"다", "모두", "전부"}:
+        return False
+    if candidate.get("intent", {}).get("name") not in expected:
+        return False
+    values = _slot_values(original)
+    if not (values.get("area") or values.get("floor")) or not values.get("domain"):
+        return False
+    if _slot_values(candidate) != values:
+        return False
+    template = candidate.get("sentence_template", "")
+    if not isinstance(template, str) or not re.search(r"(?<![가-힣])" + re.escape(quantifier) + r"(?![가-힣])", template):
+        return False
+    targets = candidate.get("targets", {})
+    return bool(targets) and all(target.get("matched") is True for target in targets.values())
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -190,8 +224,34 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Related files: alarm.py, climate.py, scheduled_control.py, local_tools.py.
         providers = self.entry.options.get(LOCAL_TOOL_PROVIDERS, ())
         speech = None
+        # Keep local history correction diagnostics only when detailed debug is enabled.
+        # Related files: history.py, settings.py.
+        history_debug = [] if self.entry.options.get(DEBUG, False) else None
+        # Resume only the immediately preceding alarm question on the same device.
+        # Related files: alarm.py, responses/ko/alarm.yaml.
+        history = getattr(chat_log, "content", ())[:getattr(chat_log, "turn_start", 0)]
+        previous = history[-1] if history else None
+        pending = previous.native if isinstance(previous, AssistantContent) else None
+        alarm_question = None
+        if isinstance(pending, tuple) and len(pending) == 4 and pending[0] in (_ALARM_QUESTION_MARKER, _SCHEDULE_QUESTION_MARKER):
+            if monotonic() - pending[1] < 120 and pending[2] == (user_input.device_id, user_input.satellite_id):
+                alarm_question = pending[3]
+        if ALARM_PROVIDER in providers and isinstance(alarm_question, AlarmQuestion):
+            speech = await async_alarm_response(self.hass, user_input, alarm_question)
+        elif SCHEDULED_CONTROL_PROVIDER in providers and isinstance(alarm_question, ScheduleQuestion):
+            speech = await async_scheduled_control_response(
+                self.hass, user_input, self._correction_targets, self.entry.options, alarm_question,
+            )
+        # Honor weather LLM priority before the local forecast. Related files: weather.py, fallback.py.
+        weather_llm_first = self.entry.options.get(LLM_FIRST, False) and weather_priority_selected(self.entry.options)
+        weather_query = is_weather_query(user_input.text)
+        if weather_llm_first and not weather_query:
+            weather_query = await async_matches_weather(self.hass, user_input.text)
+        if speech is None and not (weather_llm_first and weather_query):
+            speech = await async_weather_response(self.hass, user_input, providers, self.entry.options.get("default_weather_provider"))
         if ALARM_PROVIDER in providers:
-            speech = await async_alarm_response(self.hass, user_input)
+            if speech is None:
+                speech = await async_alarm_response(self.hass, user_input)
         if speech is None and CLIMATE_PROVIDER in providers:
             speech = await async_climate_response(
                 self.hass, user_input, self._correction_targets, self.entry.options,
@@ -200,9 +260,32 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             speech = await async_scheduled_control_response(
                 self.hass, user_input, self._correction_targets, self.entry.options,
             )
+        if speech is None and HISTORY_PROVIDER in providers:
+            speech = await async_history_response(
+                self.hass, user_input, self._correction_targets, self.entry.options, history_debug,
+            )
         if speech is not None:
+            if isinstance(speech, (AlarmQuestion, ScheduleQuestion)):
+                if not hasattr(chat_log, "async_add_assistant_content_without_tools"):
+                    speech = speech.speech
+                else:
+                    chat_log.async_add_assistant_content_without_tools(
+                        AssistantContent(
+                            agent_id=user_input.agent_id,
+                            content=speech.speech,
+                            native=(
+                                _ALARM_QUESTION_MARKER if isinstance(speech, AlarmQuestion) else _SCHEDULE_QUESTION_MARKER,
+                                monotonic(), (user_input.device_id, user_input.satellite_id), speech,
+                            ),
+                        )
+                    )
+                    response = intent.IntentResponse(language=user_input.language)
+                    response.async_set_speech(speech.speech)
+                    return conversation.ConversationResult(response, chat_log.conversation_id, continue_conversation=True)
             response = intent.IntentResponse(language=user_input.language)
             response.async_set_speech(speech)
+            if history_debug:
+                self._add_correction_debug(response, {"original_text": user_input.text, "steps": history_debug})
             return conversation.ConversationResult(response, chat_log.conversation_id)
         converse = partial(
             conversation.async_converse,
@@ -215,7 +298,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             extra_system_prompt=user_input.extra_system_prompt,
         )
         # Keep ordered request diagnostics in Assist response data. Related file: correction.py.
-        steps: list[dict[str, object]] = []
+        steps: list[dict[str, object]] = list(history_debug or [])
         debug_enabled = bool(self.entry.options.get(DEBUG, False))
         # Read the previous turn before the built-in agent adds its response.
         # Related file: tests/test_correction.py.
@@ -289,7 +372,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         if (
             options.get(LLM_FIRST, False)
             and weather_priority_selected(options)
-            and is_weather_query(user_input.text)
+            and weather_query
         ):
             selected = options.get(FALLBACK_AGENT)
             reason = "agent_unavailable"
@@ -310,6 +393,11 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                         self._add_correction_debug(llm_result.response, {"llm_first": WEATHER_QUERY})
                         return finish(llm_result, "llm_first")
             steps.append({"stage": "llm_to_local_fallback", "reason": reason})
+            speech = await async_weather_response(self.hass, user_input, providers, options.get("default_weather_provider"))
+            if speech is not None:
+                response = intent.IntentResponse(language=user_input.language)
+                response.async_set_speech(speech)
+                return conversation.ConversationResult(response, chat_log.conversation_id)
             result = await traced_converse(text=user_input.text)
             self._add_correction_debug(
                 result.response, {"llm_first": WEATHER_QUERY, "llm_to_local_fallback": reason}
@@ -323,6 +411,15 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             conversation_id=chat_log.conversation_id,
         )
         correction_debug = None
+        # Record gate decisions only in the opt-in Assist debug response.
+        # Related files: correction.py, README.md.
+        if debug_enabled:
+            steps.append({
+                "stage": "correction_gate",
+                "correction_enabled": bool(correction_enabled),
+                "default_agent_available": isinstance(default_agent, DefaultAgent),
+                "spacing_enabled": bool(options.get(SPACING, SWITCH_DEFAULTS[SPACING])),
+            })
         if isinstance(default_agent, DefaultAgent):
             spacing_enabled = options.get(SPACING, SWITCH_DEFAULTS[SPACING])
             timer = timer_request_correction(
@@ -348,6 +445,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 if len(split_targets) == 1:
                     corrected = await self._async_preview_normalized_request(
                         local_input, agent=default_agent, original=original, split_entity_id=next(iter(split_targets)),
+                        diagnostics=steps if debug_enabled else None,
                     )
                     if corrected is not None:
                         result = await traced_converse(text=corrected, stage="local_exact_name_first")
@@ -384,9 +482,15 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                         )
                 # Keep an unverified entity correction from becoming an area action. Related file: correction.py.
                 name_candidate = correction_debug and correction_debug.get("candidate_entity_id")
+                if debug_enabled and (not spacing_enabled or split_targets or name_candidate):
+                    steps.append({
+                        "stage": "spacing_preview_skipped",
+                        "reason": "spacing_disabled" if not spacing_enabled else "split_target" if split_targets else "name_candidate",
+                    })
                 if spacing_enabled and not split_targets and not name_candidate:
                     corrected = await self._async_preview_normalized_request(
                         local_input, agent=default_agent, original=original,
+                        diagnostics=steps if debug_enabled else None,
                     )
                     if corrected is not None:
                         result = await traced_converse(text=corrected, stage="local_spacing_first")
@@ -446,28 +550,47 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         self, user_input: conversation.ConversationInput, *,
         agent: DefaultAgent | None = None, original: dict | None = None,
         split_entity_id: str | None = None,
+        diagnostics: list[dict[str, object]] | None = None,
     ) -> str | None:
         candidates = request_ending_candidates(user_input.text)
         query_ending = not candidates
         if query_ending:
             corrected = normalize_query_ending(user_input.text)
             if corrected == user_input.text:
+                if diagnostics is not None:
+                    diagnostics.append({"stage": "spacing_candidates", "reason": "no_candidates"})
                 return None
             candidates.append((corrected, None))
 
+        if diagnostics is not None:
+            diagnostics.append({"stage": "spacing_candidates", "candidates": [text for text, _ in candidates]})
         if agent is None:
             agent = conversation.async_get_agent(self.hass)
         if not isinstance(agent, DefaultAgent):
+            if diagnostics is not None:
+                diagnostics.append({"stage": "spacing_preview_skipped", "reason": "default_agent_unavailable"})
             return None
         local_input = replace(user_input, agent_id=conversation.HOME_ASSISTANT_AGENT)
         for corrected, expected in candidates:
             preview = await agent.async_debug_recognize(replace(local_input, text=corrected)) or {}
             intent_name = preview.get("intent", {}).get("name")
+            # Keep full previews inside opt-in diagnostics, never the default log.
+            # Related files: correction.py, README.md.
+            entry = {"stage": "spacing_preview", "candidate": corrected, "expected_intents": expected,
+                     "original_preview": original, "candidate_preview": preview, "split_entity_id": split_entity_id}
             if (
                 not intent_name or not preview.get("match") or preview.get("unmatched_slots")
                 or intent_name in TIMER_CONTROL_INTENTS
                 or (expected is not None and intent_name not in expected)
             ):
+                if diagnostics is not None:
+                    entry["reason"] = (
+                        "no_intent" if not intent_name else
+                        "unmatched_slots" if preview.get("unmatched_slots") else
+                        "no_match" if not preview.get("match") else
+                        "timer_intent" if intent_name in TIMER_CONTROL_INTENTS else "unexpected_intent"
+                    )
+                    diagnostics.append(entry)
                 continue
             targets = preview.get("targets", {})
             if intent_name == "HassGetState":
@@ -485,10 +608,14 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             else:
                 valid_target = not query_ending and any(target.get("matched") is True for target in targets.values())
             if not valid_target:
+                if diagnostics is not None:
+                    entry["reason"] = "invalid_target"
+                    diagnostics.append(entry)
                 continue
 
             if original is None:
                 original = await agent.async_debug_recognize(local_input) or {}
+            entry["original_preview"] = original
             if split_entity_id is not None:
                 original_slots = _slot_values(original)
                 area = original_slots.pop("area", None)
@@ -500,9 +627,29 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                     and targets.keys() == {split_entity_id}
                     and targets[split_entity_id].get("matched") is True
                 ):
+                    if diagnostics is not None:
+                        entry["reason"] = "accepted"
+                        diagnostics.append(entry)
                     return corrected
             elif not original or _preserves_action_spacing_scope(original, preview):
+                if diagnostics is not None:
+                    entry["reason"] = "accepted"
+                    diagnostics.append(entry)
                 return corrected
+            elif _preserves_failed_all_action(original, preview, expected):
+                if diagnostics is not None:
+                    entry["reason"] = "accepted_failed_all_action"
+                    diagnostics.append(entry)
+                return corrected
+            if diagnostics is not None:
+                original_targets = set(original.get("targets", {}))
+                entry["reason"] = (
+                    "intent_changed" if original.get("intent") != preview.get("intent") else
+                    "targets_changed" if original_targets and original_targets != set(targets) else
+                    "split_target_or_slots_mismatch" if split_entity_id is not None else
+                    "slots_or_scope_changed"
+                )
+                diagnostics.append(entry)
         return None
 
     # Reassemble adjacent slots only when they name an exposed entity in the recognized area.

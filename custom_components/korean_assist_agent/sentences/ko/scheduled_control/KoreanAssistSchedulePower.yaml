@@ -10,10 +10,12 @@ intents:
       - sentences:
           - "(기기 예약|제어 예약|스케줄) [뭐 ](있어|있니|있나요)"
           - "[(기기|제어) ]예약 목록[을] (알려|보여|읽어)[[ ](줘|주세요|줄래)]"
+          - "(기기 예약|제어 예약|스케줄)[이] 어떤 게 (있어|있니|있나요)"
+          - "(기기 예약|제어 예약|스케줄)[을] 확인해[[ ](줘|주세요|줄래)]"
   KoreanAssistCancelScheduledPower:
     data:
       - sentences:
-          - "<scheduled_job> (취소|삭제|(취소해|삭제해|지워|없애)[[ ](줘|주세요|줄래)])"
+          - "<scheduled_job> (취소|삭제|(취소해|삭제해|지워|없애)[[ ](줘|주세요|줄래)]|(취소하고|삭제하고) (싶어|싶어요|싶은데))"
   KoreanAssistReschedulePower:
     data:
       - sentences:

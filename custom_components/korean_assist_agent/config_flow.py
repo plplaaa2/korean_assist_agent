@@ -60,6 +60,7 @@ _CORRECTION_SECTION = "교정 세부 설정"
 _LLM_SECTION = "LLM 우선 조회 설정"
 _LOCAL_TOOLS_SECTION = "로컬 Assist 도구"
 _LOCAL_PROVIDERS_FIELD = "도구 제공자"
+_WEATHER_DEFAULT_FIELD = "기본 날씨 지역"
 
 
 class KoreanAssistConfigFlow(ConfigFlow, domain="korean_assist_agent"):
@@ -93,13 +94,21 @@ class FallbackOptionsFlow(OptionsFlow):
         saved = options.get(FALLBACK_AGENT)
         # Show supported local providers. Related files: settings.py, alarm.py, climate.py.
         saved_providers = options.get(LOCAL_TOOL_PROVIDERS, [])
-        selected_providers = [key for key in saved_providers if key in LOCAL_PROVIDER_LABELS]
+        # Include individually registered weather providers. Related files: weather.py, settings.py.
+        selected_providers = [key for key in saved_providers if key in LOCAL_PROVIDER_LABELS or key.startswith("assist_weather_")]
         available = {api.id: api.name for api in llm.async_get_apis(self.hass)}
+        provider_labels = {**LOCAL_PROVIDER_LABELS, **{key: label for key, label in available.items() if key.startswith("assist_weather_")}}
+        provider_labels.update({key: "Assist Weather" for key in selected_providers if key not in provider_labels})
         provider_choices = [
             {"value": key, "label": available.get(key, f"{label} (현재 사용할 수 없음)")}
-            for key, label in LOCAL_PROVIDER_LABELS.items()
+            for key, label in provider_labels.items()
             if key in available or key in selected_providers
         ]
+        weather_choices = [{"value": DISABLED, "label": "선택 안 함"}]
+        weather_choices.extend({"value": key, "label": label} for key, label in provider_labels.items() if key.startswith("assist_weather_"))
+        default_weather = options.get("default_weather_provider", DISABLED)
+        if default_weather not in {choice["value"] for choice in weather_choices}:
+            default_weather = DISABLED
         errors = {}
         if user_input is not None:
             selected = user_input.get(_FALLBACK_FIELD)
@@ -112,8 +121,9 @@ class FallbackOptionsFlow(OptionsFlow):
                 options[LLM_FIRST] = user_input[_LLM_FIRST_FIELD]
                 options[LLM_FIRST_QUERIES] = user_input[_LLM_SECTION][_LLM_FIRST_QUERIES_FIELD]
                 options[LOCAL_TOOL_PROVIDERS] = [
-                    provider_id for provider_id in saved_providers if provider_id not in LOCAL_PROVIDER_LABELS
+                    provider_id for provider_id in saved_providers if provider_id not in provider_labels
                 ] + user_input[_LOCAL_TOOLS_SECTION][_LOCAL_PROVIDERS_FIELD]
+                options["default_weather_provider"] = user_input[_LOCAL_TOOLS_SECTION][_WEATHER_DEFAULT_FIELD]
                 options[DEBUG] = user_input[_DEBUG_FIELD]
                 options.pop(LEGACY_THRESHOLD, None)
                 # Remove retired options when saving. Related files: settings.py, conversation.py.
@@ -203,7 +213,10 @@ class FallbackOptionsFlow(OptionsFlow):
                                         multiple=True,
                                         mode=SelectSelectorMode.LIST,
                                     )
-                                )
+                                ),
+                                probatio.Required(_WEATHER_DEFAULT_FIELD, default=default_weather): SelectSelector(
+                                    SelectSelectorConfig(options=weather_choices, mode=SelectSelectorMode.DROPDOWN)
+                                ),
                             }
                         ),
                         {"collapsed": False},

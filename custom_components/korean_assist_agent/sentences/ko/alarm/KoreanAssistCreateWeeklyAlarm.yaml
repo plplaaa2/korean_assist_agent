@@ -5,10 +5,20 @@ intents:
       - sentences:
           - "<alarm_recurrence> <alarm_clock> (알람|알랑)[을] <set_alarm>"
           - "(알람|알랑)[을] <alarm_recurrence> <alarm_clock> <set_alarm>"
+          - "<alarm_recurrence> (알람|알랑)[을] <set_alarm>"
+          - "<alarm_selected_days> <alarm_clock> (알람|알랑)[을] <set_alarm>"
+          - "(알람|알랑)[을] <alarm_selected_days> <alarm_clock> <set_alarm>"
+          - "<alarm_selected_days> (알람|알랑)[을] <set_alarm>"
+          - "매주 <alarm_clock> (알람|알랑)[을] <set_alarm>"
+          - "매주 (알람|알랑)[을] <set_alarm>"
 expansion_rules:
   alarm_recurrence: "[매주 ]{alarm_week_group:week_group}[마다|에]"
+  alarm_selected_days: "(매주 {alarm_weekday_text:weekday_text}|{alarm_weekday_text:weekday_text}마다)"
 lists:
+  alarm_weekday_text:
+    wildcard: true
   alarm_week_group:
     values:
       - {in: 평일, out: weekdays}
       - {in: 주말, out: weekend}
+      - {in: 매일, out: daily}
