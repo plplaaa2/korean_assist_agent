@@ -1,3 +1,4 @@
+# Korean climate mode requests; related: climate.py and responses/ko/climate.yaml.
 language: ko
 intents:
   KoreanAssistSetHvacMode:
@@ -8,7 +9,7 @@ intents:
     data:
       - sentences:
           - "{climate_target:target} {climate_mode:mode}[ 모드][가|이|도] (있어|있니|있나요)"
-          - "{climate_target:target} {climate_mode:mode}[ 모드][를] (쓸 수 있어|쓸 수 있니|쓸 수 있나요|사용할 수 있어|사용할 수 있나요)"
+          - "{climate_target:target} {climate_mode:mode}[ 모드][를] (쓸 수 있어|쓸 수 있니|쓸 수 있나요|사용할 수 있어|사용할 수 있니|사용할 수 있나요)"
           - "{climate_target:target} {climate_mode:mode}[ 모드][를] 지원(해|하니|하나요)"
 expansion_rules:
   set_climate_mode: "(설정|전환|(바꿔|전환해|설정해|맞춰|틀어|켜|해)[[ ](줘|주세요|줄래)]|(바꾸고|전환하고|설정하고) (싶어|싶어요|싶은데))"
