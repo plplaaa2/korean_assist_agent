@@ -1,6 +1,7 @@
 """Resolve recent state changes. Related files: conversation.py, local_tools.py, sentences/ko/history/."""
 
 import logging
+import re
 from datetime import timedelta
 from functools import cache
 from pathlib import Path
@@ -9,15 +10,26 @@ import yaml
 from hassil import Intents, recognize
 from homeassistant.util import dt as dt_util
 
-from .local_tools import async_call_local_tool, corrected_local_targets
+from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
 from .responses import load_responses, response
-from .settings import HISTORY_PROVIDER
+from .settings import HISTORY_PROVIDER, MASTER, SPACING, SWITCH_DEFAULTS
 
 _LOGGER = logging.getLogger(__name__)
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "history" / "KoreanAssistHistory.yaml"
 _UNKNOWN = {"unknown", "unavailable"}
 _OPEN_CLASSES = {"door", "window", "opening", "garage_door"}
 _DETECTION_CLASSES = {"motion", "occupancy", "presence", "smoke", "gas", "moisture", "vibration", "sound", "moving"}
+# Map spoken detection types to the compatible Home Assistant device classes.
+# Related files: sentences/ko/history/, responses/ko/history.yaml.
+_DETECTION_KIND_CLASSES = {
+    "presence": {"occupancy", "presence"}, "motion": {"motion", "moving"},
+    "moisture": {"moisture"}, "smoke": {"smoke"}, "gas": {"gas"},
+    "vibration": {"vibration"}, "sound": {"sound"},
+}
+# Correct only a time question ending, and verify the exact exposed opening target.
+# Related files: local_tools.py, conversation.py, sentences/ko/history/.
+_MISHEARD_CLOSE = re.compile(r"(?<=\s)(?:다쳤어|다혔어)(?=[.!?。！？]*\s*$)")
+_CLOSE_TIME_QUESTION = re.compile(r"(?:^|\s)언제(?:부터)?\s+(?:다쳤어|다혔어)(?=[.!?。！？]*\s*$)")
 
 
 @cache
@@ -32,11 +44,20 @@ def _recognize(text):
 
 def _state_label(state, value):
     device_class = state.attributes.get("device_class")
+    # Interpret person states separately from device on/off values.
+    # Related files: responses/ko/history.yaml, sentences/ko/history/.
+    if state.domain == "person":
+        return response("history", f"person_{value}") if value in ("home", "not_home") else None
     if state.domain == "binary_sensor":
         if device_class in _OPEN_CLASSES:
             return response("history", {"on": "open", "off": "closed"}[value]) if value in ("on", "off") else None
+        # Keep detected/cleared responses specific to the sensor class.
+        # Related files: responses/ko/history.yaml, sentences/ko/history/.
         if device_class in _DETECTION_CLASSES:
-            return response("history", {"on": "detected", "off": "cleared"}[value]) if value in ("on", "off") else None
+            if value not in ("on", "off"):
+                return None
+            kind = next((name for name, classes in _DETECTION_KIND_CLASSES.items() if device_class in classes), None)
+            return response("history", f"{kind}_{'detected' if value == 'on' else 'cleared'}") if kind else None
     if state.domain == "cover":
         return response("history", value) if value in ("open", "closed") else None
     return response("history", value) if value in ("on", "off") else None
@@ -74,6 +95,10 @@ async def _find_change(hass, request, entity_id, mode, wanted, supported_states)
     earliest = end - timedelta(days=7)
     windows = [(max(earliest, end - timedelta(days=1)), end)]
     calls = 0
+    # Track the next known state across windows, including gaps in Recorder history.
+    # Related files: responses/ko/history.yaml, tests/test_weather_history.py.
+    newer_state = None
+    gap = False
     while windows or end > earliest:
         if not windows:
             windows.append((max(earliest, end - timedelta(days=1)), end))
@@ -92,6 +117,34 @@ async def _find_change(hass, request, entity_id, mode, wanted, supported_states)
                 return None, True
             middle = start + (stop - start) / 2
             windows.extend([(start, middle), (middle, stop)])
+            continue
+        if mode == "state":
+            records = list(reversed(data.get("changes", [])))
+            initial = data.get("initial_state")
+            if initial is not None:
+                records.append({"state": initial.get("state"), "at": None})
+            for change in records:
+                current = change.get("state")
+                if current in _UNKNOWN or current is None:
+                    if newer_state is not None:
+                        gap = True
+                    continue
+                if current not in supported_states:
+                    if newer_state is not None:
+                        gap = True
+                    continue
+                if newer_state is not None and current != newer_state["state"]:
+                    if newer_state.get("at") and (wanted is None or newer_state["state"] == wanted):
+                        return {**newer_state, "uncertain": gap}, False
+                    newer_state = change
+                    gap = False
+                elif newer_state is None or change.get("at") or gap:
+                    newer_state = change
+                    gap = False
+            if initial is None and newer_state is not None:
+                gap = True
+            if not windows:
+                end = start
             continue
         previous = (data.get("initial_state") or {}).get("state")
         found = None
@@ -116,15 +169,49 @@ async def _find_change(hass, request, entity_id, mode, wanted, supported_states)
 
 # Resolve one exposed entity and render its most recent state change.
 # Related files: correction.py, local_tools.py, conversation.py.
-async def async_history_response(hass, request, targets, options):
+async def async_history_response(hass, request, targets, options, diagnostics=None):
     match = await hass.async_add_executor_job(_recognize, request.text)
+    corrected_text = request.text
+    corrected_candidates = None
     if match is None:
-        return None
+        if not (options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(SPACING, SWITCH_DEFAULTS[SPACING])):
+            return None
+        if not _CLOSE_TIME_QUESTION.search(request.text):
+            return None
+        corrected_text = _MISHEARD_CLOSE.sub("닫혔어", request.text)
+        match = await hass.async_add_executor_job(_recognize, corrected_text)
+        if diagnostics is not None:
+            diagnostics.append({"stage": "history_correction", "corrected_text": corrected_text, "reason": "candidate_unrecognized"})
+        if match is None or match.intent.name != "KoreanAssistHistoryState":
+            return None
+        slots = {entity.name: entity.value for entity in match.entities_list}
+        corrected_candidates = matching_local_targets(slots.get("target", ""), targets(), frozenset({"cover", "binary_sensor"}))
+        if len(corrected_candidates) != 1:
+            if diagnostics is not None:
+                diagnostics[-1]["reason"] = "target_not_unique"
+            if len(corrected_candidates) > 1:
+                await hass.async_add_executor_job(load_responses)
+                return response("history", "ambiguous")
+            return None
+        state = hass.states.get(corrected_candidates[0].identity)
+        if state is None or not (
+            state.domain == "cover" or
+            (state.domain == "binary_sensor" and state.attributes.get("device_class") in _OPEN_CLASSES)
+        ):
+            if diagnostics is not None:
+                diagnostics[-1]["reason"] = "unsupported_target"
+            return None
+        if diagnostics is not None:
+            diagnostics[-1].update({"reason": "accepted", "target": corrected_candidates[0].identity})
     await hass.async_add_executor_job(load_responses)
     slots = {entity.name: entity.value for entity in match.entities_list}
     all_targets = targets()
-    domains = frozenset(domain for target in all_targets if target.kind == "name" for domain in target.domains)
-    candidates = corrected_local_targets(slots["target"], all_targets, domains, options)
+    person_intents = {"KoreanAssistHistoryPersonHome": "home", "KoreanAssistHistoryPersonAway": "not_home"}
+    detection_intents = {"KoreanAssistHistoryDetected": "on", "KoreanAssistHistoryDetectionCleared": "off"}
+    domains = (frozenset({"person"}) if match.intent.name in person_intents else
+               frozenset({"binary_sensor"}) if match.intent.name in detection_intents else
+               frozenset(domain for target in all_targets if target.kind == "name" for domain in target.domains))
+    candidates = corrected_candidates if corrected_candidates is not None else corrected_local_targets(slots["target"], all_targets, domains, options)
     if not candidates:
         return response("history", "missing_device")
     if len(candidates) != 1:
@@ -133,12 +220,22 @@ async def async_history_response(hass, request, targets, options):
     state = hass.states.get(target.identity)
     if state is None:
         return response("history", "missing_device")
+    if match.intent.name in detection_intents:
+        # Reject a spoken detection kind that does not match the resolved entity.
+        # Related files: correction.py, sentences/ko/history/.
+        kind = slots.get("kind")
+        device_class = state.attributes.get("device_class")
+        if state.domain != "binary_sensor" or device_class not in _DETECTION_CLASSES:
+            return response("history", "unsupported_detection")
+        if kind is not None and device_class not in _DETECTION_KIND_CLASSES.get(kind, set()):
+            return response("history", "detection_type_mismatch")
     mode = {"KoreanAssistHistoryDisconnect": "disconnect", "KoreanAssistHistoryReconnect": "reconnect"}.get(match.intent.name, "state")
     if mode == "state" and _numeric_sensor(state):
         return response("history", "numeric_sensor")
-    wanted = _wanted_state(request.text, state)
+    wanted = person_intents.get(match.intent.name) or detection_intents.get(match.intent.name) or _wanted_state(corrected_text, state)
     try:
-        supported_states = {value for value in ("on", "off", "open", "closed") if _state_label(state, value)}
+        state_values = ("home", "not_home") if state.domain == "person" else ("on", "off", "open", "closed")
+        supported_states = {value for value in state_values if _state_label(state, value)}
         change, incomplete = await _find_change(hass, request, target.identity, mode, wanted, supported_states)
         if incomplete:
             return response("history", "too_many")
@@ -155,6 +252,8 @@ async def async_history_response(hass, request, targets, options):
         label = response("history", "disconnected") if mode == "disconnect" else response("history", "reconnected") if mode == "reconnect" else _state_label(state, change.get("state"))
         if not label:
             return response("history", "unknown_state")
+        if change.get("uncertain"):
+            return response("history", "change_uncertain", date=date, period=period, hour=hour, minute=local.minute)
         return response("history", "changed", date=date, period=period, hour=hour, minute=local.minute, state=label)
     except Exception as error:
         _LOGGER.warning("Local history tool failed (%s)", type(error).__name__)
