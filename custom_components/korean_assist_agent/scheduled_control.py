@@ -3,7 +3,7 @@
 import logging
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
@@ -15,7 +15,7 @@ from homeassistant.components.conversation import ConversationInput
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .alarm import alarm_clock
+from .alarm import _recognize_alarm, alarm_clock
 from .correction import Target, parse_korean_integer
 from .local_tools import async_call_local_tool, corrected_local_targets, local_target_labels
 from .responses import load_responses, response
@@ -49,6 +49,17 @@ class ScheduleRequest:
     delay: int | None = None
     clock: tuple[int, int] | None = None
     day_offset: int | None = None
+
+
+# Retain the requested operation until the user identifies a device or reservation.
+# Related files: conversation.py, responses/ko/scheduled_control.yaml.
+@dataclass(frozen=True)
+class ScheduleQuestion:
+    speech: str
+    parsed: ScheduleRequest
+    field: str
+    failures: int = 0
+    candidates: tuple[str, ...] = ()
 
 
 @cache
@@ -139,17 +150,41 @@ def _job_matches(job: dict, request: ScheduleRequest, device: Target, now: datet
 # Apply configured correction to the target only. Related files: local_tools.py, conversation.py.
 async def async_scheduled_control_response(
     hass: HomeAssistant, request: ConversationInput, targets: Callable[[], list[Target]],
-    options: Mapping[str, Any],
-) -> str | None:
+    options: Mapping[str, Any], question: ScheduleQuestion | None = None,
+) -> str | ScheduleQuestion | None:
     """Use the existing scheduler for the single verified device."""
-    match = await hass.async_add_executor_job(_recognize_schedule, request.text)
     await hass.async_add_executor_job(load_responses)
     snapshot = None
+    if question is not None:
+        text = request.text.strip()
+        if text in ("취소", "그만", "아니", "됐어", "그만해"):
+            return response("scheduled_control", "conversation_cancelled")
+        if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text) or "예약" in text:
+            return None
+        parsed = question.parsed
+        if question.field == "target":
+            parsed = replace(parsed, target=text)
+        else:
+            match = await hass.async_add_executor_job(_recognize_alarm, f"{text} 알람 설정")
+            slots = {entity.name: entity.value for entity in match.entities_list} if match else {}
+            try:
+                clock = alarm_clock(slots) if "hour" in slots else None
+            except ValueError:
+                clock = None
+            if clock is None:
+                if question.failures:
+                    return response("scheduled_control", "conversation_failed")
+                return ScheduleQuestion(response("scheduled_control", "retry_time"), parsed, "time", 1)
+            parsed = replace(parsed, clock=clock, day_offset=slots.get("day"))
+    else:
+        match = await hass.async_add_executor_job(_recognize_schedule, request.text)
+        parsed = None
     try:
-        parsed = _parsed_request(match) if match is not None else None
-        if (match is None and (_DELAY_MARKER.search(request.text) or "예약" in request.text)) or (
+        if question is None:
+            parsed = _parsed_request(match) if match is not None else None
+        if question is None and ((match is None and (_DELAY_MARKER.search(request.text) or "예약" in request.text)) or (
             parsed is not None and parsed.operation in ("Cancel", "Reschedule")
-        ):
+        )):
             snapshot = targets()
             labels = {
                 name for _, names in local_target_labels(snapshot, _POWER_DOMAINS | _COVER_DOMAINS)
@@ -170,10 +205,19 @@ async def async_scheduled_control_response(
         devices = corrected_local_targets(
             parsed.target, snapshot if snapshot is not None else targets(), domains, options,
         )
+        if question is not None and question.field == "target" and question.candidates:
+            devices = [device for device in devices if device.identity in question.candidates]
         if not devices:
-            return response("scheduled_control", "missing_device")
+            if question is not None and question.field == "target" and question.failures:
+                return response("scheduled_control", "conversation_failed")
+            failures = 1 if question is not None and question.field == "target" else 0
+            candidates = question.candidates if question is not None and question.field == "target" else ()
+            return ScheduleQuestion(response("scheduled_control", "ask_device"), parsed, "target", failures, candidates)
         if len(devices) != 1:
-            return response("scheduled_control", "ambiguous_device")
+            if question is not None and question.field == "target" and question.failures:
+                return response("scheduled_control", "conversation_failed")
+            failures = 1 if question is not None and question.field == "target" else 0
+            return ScheduleQuestion(response("scheduled_control", "ask_ambiguous_device"), parsed, "target", failures, tuple(device.identity for device in devices))
         device = devices[0]
         if parsed.operation == "Create":
             args = {"entity_id": device.identity, "action": parsed.action, "delay_seconds": parsed.delay}
@@ -198,7 +242,10 @@ async def async_scheduled_control_response(
             if not matches:
                 return response("scheduled_control", "no_matches")
             if len(matches) != 1:
-                return response("scheduled_control", "multiple_matches")
+                if question is not None and question.field == "time" and question.failures:
+                    return response("scheduled_control", "conversation_failed")
+                failures = 1 if question is not None and question.field == "time" else 0
+                return ScheduleQuestion(response("scheduled_control", "ask_existing_time"), parsed, "time", failures)
             job = matches[0]
             args = {"job_id": job["job_id"]}
             if parsed.operation == "Reschedule":
