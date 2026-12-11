@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .local_tools import async_call_local_tool
+from .responses import load_responses, response
 from .settings import ALARM_PROVIDER
 
 _LOGGER = logging.getLogger(__name__)
@@ -23,8 +24,8 @@ _TOOLS = {
     "KoreanAssistStopAlarm": "AssistAlarmsStop",
 }
 _WEEK_GROUPS = {
-    "weekdays": ("평일", ["mon", "tue", "wed", "thu", "fri"]),
-    "weekend": ("주말", ["sat", "sun"]),
+    "weekdays": ["mon", "tue", "wed", "thu", "fri"],
+    "weekend": ["sat", "sun"],
 }
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "alarm"
 
@@ -64,10 +65,10 @@ def alarm_clock(slots: dict) -> tuple[int, int]:
     period = slots.get("period")
     if period is not None:
         if not 1 <= hour <= 12:
-            raise ValueError("오전이나 오후에는 1시부터 12시까지 말해 주세요.")
+            raise ValueError(response("alarm", "invalid_hour"))
         hour = hour % 12 + (12 if period == "pm" else 0)
     elif 1 <= hour <= 12:
-        raise ValueError("오전인지 오후인지 함께 말해 주세요.")
+        raise ValueError(response("alarm", "missing_period"))
     return hour, minute
 
 
@@ -81,15 +82,15 @@ def _alarm_time(now: datetime, slots: dict) -> datetime:
     if alarm <= now and day is None:
         alarm += timedelta(days=1)
     if alarm <= now:
-        raise ValueError("이미 지난 시각이에요. 앞으로 울릴 시각을 말해 주세요.")
+        raise ValueError(response("alarm", "past_time"))
     if alarm.astimezone(UTC).astimezone(now.tzinfo) != alarm:
-        raise ValueError("현지 시각에 없는 시간이에요. 다른 시각을 말해 주세요.")
+        raise ValueError(response("alarm", "invalid_local_time"))
     return alarm
 
 
 def _job_time(job: dict) -> str:
     """Format the next scheduled local run returned by Assist Alarm."""
-    return datetime.fromisoformat(job["execute_at_local"]).strftime("%m월 %d일 %H시 %M분")
+    return datetime.fromisoformat(job["execute_at_local"]).strftime(response("alarm", "time_format"))
 
 
 # Cancel only a uniquely identified pending one-time alarm. Related file: KoreanAssistCancelAlarm.yaml.
@@ -109,20 +110,20 @@ async def _async_cancel_alarm(
         ):
             matches.append(job)
     if not matches:
-        return "그 시각에 예약된 알람이 없어요."
+        return response("alarm", "cancel_missing")
     if len(matches) != 1:
         if not match_date:
-            return "같은 시각에 예약된 알람이 여러 개 있어요. 날짜도 함께 말해 주세요."
-        return "같은 날짜와 시각의 알람이 여러 개 있어요. Assist Alarm에서 예약을 확인해 주세요."
+            return response("alarm", "cancel_ambiguous_date")
+        return response("alarm", "cancel_ambiguous")
     job = matches[0]
     if job.get("weekdays"):
-        return "그 시각의 알람은 요일 반복 알람이에요. Assist Alarm에서 반복 일정을 관리해 주세요."
+        return response("alarm", "cancel_recurring")
     result = await async_call_local_tool(
         hass, request, ALARM_PROVIDER, "AssistAlarmsCancel", {"job_id": job["job_id"]}
     )
     if result.error or result.data.get("state") != "cancelled":
-        return "알람을 취소하지 못했어요. 알람 목록을 다시 확인해 주세요."
-    return f"{_job_time(job)} 알람을 취소했어요."
+        return response("alarm", "cancel_failed")
+    return response("alarm", "cancelled", time=_job_time(job))
 
 
 async def async_alarm_response(
@@ -132,17 +133,19 @@ async def async_alarm_response(
     match = await hass.async_add_executor_job(_recognize_alarm, request.text)
     if match is None:
         return None
+    await hass.async_add_executor_job(load_responses)
     name = match.intent.name
     arguments = {}
     alarm = None
     slots = {entity.name: entity.value for entity in match.entities_list}
     if name == "KoreanAssistCancelAlarm" and "hour" not in slots:
-        return "몇 시 알람을 취소할까요? 내일 오전 7시 알람 취소, 처럼 말해 주세요."
+        return response("alarm", "cancel_ask_time")
     # Leave incomplete creation requests to the existing fallback. Related file: conversation.py.
     try:
         if name == "KoreanAssistCreateWeeklyAlarm":
             hour, minute = alarm_clock(slots)
-            label, weekdays = _WEEK_GROUPS[slots["week_group"]]
+            label = response("alarm", slots["week_group"])
+            weekdays = _WEEK_GROUPS[slots["week_group"]]
             arguments = {"weekdays": weekdays, "at_time": f"{hour:02d}:{minute:02d}"}
         elif name in ("KoreanAssistCreateAlarm", "KoreanAssistCancelAlarm"):
             alarm = _alarm_time(dt_util.now(), slots)
@@ -156,24 +159,24 @@ async def async_alarm_response(
         )
         if result.error:
             if result.data.get("error") == "target_satellite_required":
-                return "알람을 관리할 스피커의 Assist 기기에서 다시 요청해 주세요."
-            return "이 기기에서 알람을 처리하지 못했어요. Assist Alarm 설정을 확인해 주세요."
+                return response("alarm", "satellite_required")
+            return response("alarm", "tool_error")
         if name == "KoreanAssistCreateAlarm":
-            return f"{_job_time(result.data)}에 알람을 설정했어요."
+            return response("alarm", "created", time=_job_time(result.data))
         if name == "KoreanAssistCreateWeeklyAlarm":
-            return f"{label} {hour:02d}시 {minute:02d}분에 반복 알람을 설정했어요. 다음 알람은 {_job_time(result.data)}이에요."
+            return response("alarm", "weekly_created", label=label, hour=hour, minute=minute, next_time=_job_time(result.data))
         if name == "KoreanAssistStopAlarm":
-            return "울리는 알람을 멈췄어요." if result.data["stopped"] else "지금 울리는 알람이 없어요."
+            return response("alarm", "stopped" if result.data["stopped"] else "not_ringing")
         jobs = [job for job in result.data["jobs"] if job["state"] == "pending"]
         if name == "KoreanAssistCancelAlarm" and alarm is not None:
             return await _async_cancel_alarm(
                 hass, request, jobs, alarm, match_date="day" in slots
             )
         if not jobs:
-            return "예약된 알람이 없어요."
+            return response("alarm", "empty")
         jobs.sort(key=lambda job: job["execute_at"])
         times = ", ".join(_job_time(job) for job in jobs)
-        return f"예약된 알람은 {times}이에요."
+        return response("alarm", "list", times=times)
     except Exception as error:
         _LOGGER.debug("Local alarm tool failed (%s)", type(error).__name__)
-        return "알람 요청 결과를 확인하지 못했어요."
+        return response("alarm", "failed")

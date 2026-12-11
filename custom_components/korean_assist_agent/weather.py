@@ -11,17 +11,10 @@ from homeassistant.helpers import entity_registry, llm
 from homeassistant.util import dt as dt_util
 
 from .local_tools import async_call_local_tool
+from .responses import load_responses, response
 
 _LOGGER = logging.getLogger(__name__)
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "weather" / "KoreanAssistTomorrowWeather.yaml"
-_CONDITIONS = {
-    "clear-night": "맑겠어요", "cloudy": "흐리겠어요", "fog": "안개가 끼겠어요",
-    "hail": "우박이 내리겠어요", "lightning": "천둥과 번개가 치겠어요",
-    "lightning-rainy": "천둥과 번개를 동반한 비가 오겠어요", "partlycloudy": "구름이 조금 끼겠어요",
-    "pouring": "비가 많이 오겠어요", "rainy": "비가 오겠어요", "snowy": "눈이 오겠어요",
-    "snowy-rainy": "비와 눈이 오겠어요", "sunny": "맑겠어요", "windy": "바람이 불겠어요",
-    "windy-variant": "흐리고 바람이 불겠어요", "exceptional": "특이 기상 상태가 예상돼요",
-}
 _RAIN = {"rainy", "pouring", "lightning-rainy", "snowy-rainy"}
 
 
@@ -55,6 +48,7 @@ async def async_weather_response(hass, request, providers, default_provider=None
     match = await hass.async_add_executor_job(_recognize, request.text)
     if match is None:
         return None
+    await hass.async_add_executor_job(load_responses)
     weather_providers = [item for item in providers if isinstance(item, str) and item.startswith("assist_weather_")]
     if not weather_providers:
         return None
@@ -79,33 +73,51 @@ async def async_weather_response(hass, request, providers, default_provider=None
             if any(query == "".join(label.split()).casefold() for label in labels if label):
                 selected.append(provider)
         if len(selected) > 1:
-            return "시·군·구를 포함해 지역명과 날씨 요청을 다시 말해 주세요."
+            return response("weather", "ambiguous")
         if not selected:
-            return f"{location} 지역의 날씨를 조회할 수 없어요."
+            return response("weather", "location_missing", location=location)
     if not selected:
-        return "기본 날씨 지역을 설정해 주세요."
+        return response("weather", "default_missing")
     try:
         result = await async_call_local_tool(hass, request, selected[0], "assist_weather__get_weather", {})
         if result.error:
-            return "날씨를 조회할 수 없어요."
+            return response("weather", "tool_error")
         tomorrow = dt_util.now().date() + timedelta(days=1)
         forecast = next((item for item in result.data.get("forecast_daily", [])
                          if _forecast_date(item.get("datetime")) == tomorrow), None)
         if forecast is None:
-            return "내일 날씨 예보를 조회할 수 없어요."
+            return response("weather", "forecast_missing")
         condition = forecast.get("condition")
-        parts = ["내일 " + _CONDITIONS.get(condition, "날씨 상태를 확인할 수 없어요") + "."]
-        unit = result.data.get("current", {}).get("temperature_unit", "")
-        for key, label in (("templow", "최저 기온"), ("temperature", "최고 기온")):
-            if forecast.get(key) is not None:
-                parts.append(f"{label}은 {forecast[key]}{unit}예요.")
-        if condition in _RAIN:
-            if forecast.get("precipitation_probability") is not None:
-                parts.append(f"강수 확률은 {forecast['precipitation_probability']}퍼센트예요.")
-            if forecast.get("precipitation") is not None:
-                rain_unit = result.data.get("current", {}).get("precipitation_unit", "")
-                parts.append(f"예상 강수량은 {forecast['precipitation']}{rain_unit}예요.")
+        condition_key = f"condition_{condition}"
+        if condition_key not in load_responses()["weather"]:
+            condition_key = "condition_unknown"
+        parts = [response("weather", "condition", condition=response("weather", condition_key))]
+        # Connect temperature and available rain data in one forecast sentence.
+        # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+        current = result.data.get("current", {})
+        unit = current.get("temperature_unit", "")
+        low, high = forecast.get("templow"), forecast.get("temperature")
+        temperature = None
+        if low is not None and high is not None:
+            temperature = response("weather", "temperature_range", low=low, high=high, unit=unit)
+        elif low is not None:
+            temperature = response("weather", "low_temperature", value=low, unit=unit)
+        elif high is not None:
+            temperature = response("weather", "high_temperature", value=high, unit=unit)
+        probability = forecast.get("precipitation_probability") if condition in _RAIN else None
+        amount = forecast.get("precipitation") if condition in _RAIN else None
+        has_rain_data = probability is not None or amount is not None
+        if temperature:
+            ending = "temperature_connect" if has_rain_data else "temperature_end"
+            parts.append(response("weather", ending, temperature=temperature))
+        rain_unit = current.get("precipitation_unit", "")
+        if probability is not None and amount is not None:
+            parts.append(response("weather", "rain_summary", probability=probability, amount=amount, unit=rain_unit))
+        elif probability is not None:
+            parts.append(response("weather", "rain_probability", value=probability))
+        elif amount is not None:
+            parts.append(response("weather", "precipitation", value=amount, unit=rain_unit))
         return " ".join(parts)
     except Exception as error:
         _LOGGER.warning("Local weather tool failed (%s)", type(error).__name__)
-        return "내일 날씨 예보를 조회할 수 없어요."
+        return response("weather", "forecast_missing")

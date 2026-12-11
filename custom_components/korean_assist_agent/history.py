@@ -10,6 +10,7 @@ from hassil import Intents, recognize
 from homeassistant.util import dt as dt_util
 
 from .local_tools import async_call_local_tool, corrected_local_targets
+from .responses import load_responses, response
 from .settings import HISTORY_PROVIDER
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,22 +34,23 @@ def _state_label(state, value):
     device_class = state.attributes.get("device_class")
     if state.domain == "binary_sensor":
         if device_class in _OPEN_CLASSES:
-            return {"on": "열렸어요", "off": "닫혔어요"}.get(value)
+            return response("history", {"on": "open", "off": "closed"}[value]) if value in ("on", "off") else None
         if device_class in _DETECTION_CLASSES:
-            return {"on": "감지됐어요", "off": "감지가 해제됐어요"}.get(value)
+            return response("history", {"on": "detected", "off": "cleared"}[value]) if value in ("on", "off") else None
     if state.domain == "cover":
-        return {"open": "열렸어요", "closed": "닫혔어요"}.get(value)
-    return {"on": "켜졌어요", "off": "꺼졌어요"}.get(value)
+        return response("history", value) if value in ("open", "closed") else None
+    return response("history", value) if value in ("on", "off") else None
 
 
+# Map both question endings to the same requested state. Related file: sentences/ko/history/KoreanAssistHistory.yaml.
 def _wanted_state(text, state):
-    if "켜졌" in text:
+    if "켜졌" in text or "켜진" in text:
         return "on"
-    if "꺼졌" in text:
+    if "꺼졌" in text or "꺼진" in text:
         return "off"
-    if "열렸" in text:
+    if "열렸" in text or "열린" in text:
         return "open" if state.domain == "cover" else "on"
-    if "닫혔" in text:
+    if "닫혔" in text or "닫힌" in text:
         return "closed" if state.domain == "cover" else "off"
     return None
 
@@ -118,41 +120,42 @@ async def async_history_response(hass, request, targets, options):
     match = await hass.async_add_executor_job(_recognize, request.text)
     if match is None:
         return None
+    await hass.async_add_executor_job(load_responses)
     slots = {entity.name: entity.value for entity in match.entities_list}
     all_targets = targets()
     domains = frozenset(domain for target in all_targets if target.kind == "name" for domain in target.domains)
     candidates = corrected_local_targets(slots["target"], all_targets, domains, options)
     if not candidates:
-        return "해당 기기를 찾을 수 없어요."
+        return response("history", "missing_device")
     if len(candidates) != 1:
-        return "해당하는 기기가 여러 대예요. 구역과 기기 이름을 함께 말해 주세요."
+        return response("history", "ambiguous")
     target = candidates[0]
     state = hass.states.get(target.identity)
     if state is None:
-        return "해당 기기를 찾을 수 없어요."
+        return response("history", "missing_device")
     mode = {"KoreanAssistHistoryDisconnect": "disconnect", "KoreanAssistHistoryReconnect": "reconnect"}.get(match.intent.name, "state")
     if mode == "state" and _numeric_sensor(state):
-        return "수치형 센서의 일반 상태 변화는 조회할 수 없어요."
+        return response("history", "numeric_sensor")
     wanted = _wanted_state(request.text, state)
     try:
         supported_states = {value for value in ("on", "off", "open", "closed") if _state_label(state, value)}
         change, incomplete = await _find_change(hass, request, target.identity, mode, wanted, supported_states)
         if incomplete:
-            return "기록이 많아 마지막 상태 변화를 확인하지 못했어요."
+            return response("history", "too_many")
         if not change:
-            return "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요."
+            return response("history", "not_found")
         timestamp = dt_util.parse_datetime(change.get("at", ""))
         if timestamp is None:
-            return "상태가 바뀐 시각을 확인하지 못했어요."
+            return response("history", "missing_time")
         local = dt_util.as_local(timestamp)
         today = dt_util.now().date()
-        date = "오늘" if local.date() == today else "어제" if local.date() == today - timedelta(days=1) else f"{local.month}월 {local.day}일"
-        period = "오전" if local.hour < 12 else "오후"
+        date = response("history", "today") if local.date() == today else response("history", "yesterday") if local.date() == today - timedelta(days=1) else response("history", "date", month=local.month, day=local.day)
+        period = response("history", "am" if local.hour < 12 else "pm")
         hour = local.hour % 12 or 12
-        label = "연결이 끊겼어요" if mode == "disconnect" else "다시 연결됐어요" if mode == "reconnect" else _state_label(state, change.get("state"))
+        label = response("history", "disconnected") if mode == "disconnect" else response("history", "reconnected") if mode == "reconnect" else _state_label(state, change.get("state"))
         if not label:
-            return "해당 기기의 상태 변화를 표현할 수 없어요."
-        return f"{date} {period} {hour}시 {local.minute}분에 {label}."
+            return response("history", "unknown_state")
+        return response("history", "changed", date=date, period=period, hour=hour, minute=local.minute, state=label)
     except Exception as error:
         _LOGGER.warning("Local history tool failed (%s)", type(error).__name__)
-        return "기기 상태 이력을 조회할 수 없어요."
+        return response("history", "failed")
