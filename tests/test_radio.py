@@ -24,6 +24,8 @@ class RadioRecognitionTests(TestCase):
             "거실로 케이비에스 쿨 에프엠 재생해 줘요",
             "케이비에스 쿨 에프엠을 거실에서 틀어줄래요",
             "거실에서 케이비에스 쿨 에프엠 듣고 싶어",
+            "거실 케이비에스 쿨 에프엠 틀어 줘",
+            "거실 스피커의 케이비에스 쿨 에프엠 재생해 줘",
         ):
             with self.subTest(text=text):
                 match = radio._recognize_radio(text)
@@ -34,6 +36,18 @@ class RadioRecognitionTests(TestCase):
 
     def test_other_requests_do_not_match(self):
         self.assertIsNone(radio._recognize_radio("거실 스피커 볼륨 낮춰줘"))
+        self.assertIsNone(radio._recognize_radio("거실 스피커 좋아하는 노래 틀어줘"))
+
+    # Recognize the reported frequency requests before generic media playback.
+    # Related file: sentences/ko/radio/KoreanAssistRadio.yaml.
+    def test_target_without_particle_or_with_misheard_particle(self):
+        for text, target in (("서재 팔십구 점 일 틀어 줘", "서재"),
+                             ("소재 스피커의 팔십구 점 일 재생해 줘", "소재 스피커")):
+            with self.subTest(text=text):
+                match = radio._recognize_radio(text)
+                self.assertIsNotNone(match)
+                self.assertEqual({item.name: item.value for item in match.entities_list},
+                                 {"target": target, "channel": "kbs_cool"})
 
     # Preserve channel identity for Hangul-only STT transcripts.
     # Related file: sentences/ko/radio/KoreanAssistRadio.yaml.
