@@ -10,7 +10,9 @@ import yaml
 from hassil import Intents, recognize
 
 from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
+from .correction import area_candidate
 from .responses import load_responses, response
+from .settings import AREA, AREA_THRESHOLD, MASTER, SWITCH_DEFAULTS, similarity_score
 
 _LOGGER = logging.getLogger(__name__)
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "radio" / "KoreanAssistRadio.yaml"
@@ -45,12 +47,20 @@ def _recognize_radio(text):
 
 # Resolve an exact area before fuzzy device matching and preserve area scope.
 # Related files: local_tools.py, correction.py, conversation.py.
-def _area_players(label, targets):
+def _area_players(label, targets, options=None):
     key = "".join(label.casefold().split())
     areas = [area for area in targets if area.kind == "area" and
              any("".join(name.casefold().split()) == key for name in area.labels)]
     if not areas:
-        return None
+        options = options or {}
+        if not (options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(AREA, SWITCH_DEFAULTS[AREA])):
+            return None
+        correction, area = area_candidate(label, label, [item for item in targets if item.kind == "area"], similarity_score(options, AREA_THRESHOLD))
+        if correction.details.get("reason") == "ambiguous_target":
+            return []
+        if area is None:
+            return None
+        areas = [area]
     if len(areas) != 1:
         return []
     return [item for item in targets if item.kind == "name" and
@@ -72,7 +82,7 @@ async def async_radio_response(hass, request, providers, targets, options, quest
                 if prefix:
                     spoken = prefix.group(1).strip()
                     snapshot = targets()
-                    if _area_players(spoken, snapshot) is not None or matching_local_targets(spoken, snapshot, _MEDIA_PLAYERS):
+                    if _area_players(spoken, snapshot, options) is not None or matching_local_targets(spoken, snapshot, _MEDIA_PLAYERS):
                         target = spoken
                 return RadioQuestion(response("radio", "retry_channel"), target=target)
             return None
@@ -112,7 +122,8 @@ async def async_radio_response(hass, request, providers, targets, options, quest
     if not target:
         return RadioQuestion(response("radio", "ask_target"), channel, channel_name, field="target")
     snapshot = targets()
-    area_players = _area_players(target, snapshot)
+    exact_devices = matching_local_targets(target, snapshot, _MEDIA_PLAYERS)
+    area_players = _area_players(target, snapshot, options if not exact_devices else {MASTER: False})
     if area_players is not None:
         exact_devices = matching_local_targets(target, snapshot, _MEDIA_PLAYERS) if area_players else []
         candidates = list({item.identity: item for item in (*area_players, *exact_devices)}.values())

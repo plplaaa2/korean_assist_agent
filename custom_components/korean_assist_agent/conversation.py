@@ -798,6 +798,9 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         if state_debug is not None:
             diagnostics["state_name_correction"] = state_debug
         if correct_name:
+            # Retain the original recognition for diagnosing rejected previews.
+            # Related files: correction.py, tests/test_correction.py.
+            diagnostics["original_preview"] = original
             names = self._scoped_targets(targets, original_slots, intent_name)
             if intent_name == "HassTurnOn" and original.get("sentence_template") in _SCENE_TEMPLATES:
                 names = [target for target in names if "scene" in target.domains]

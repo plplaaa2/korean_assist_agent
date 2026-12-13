@@ -11,7 +11,7 @@ import yaml
 from hassil import Intents, recognize
 from homeassistant.util import dt as dt_util
 
-from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
+from .local_tools import async_call_local_tool, corrected_local_targets
 from .responses import load_responses, response
 from .settings import HISTORY_PROVIDER, MASTER, SPACING, SWITCH_DEFAULTS
 
@@ -212,7 +212,7 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
         if match is None or match.intent.name != "KoreanAssistHistoryState":
             return None
         slots = {entity.name: entity.value for entity in match.entities_list}
-        corrected_candidates = matching_local_targets(slots.get("target", ""), targets(), frozenset({"cover", "binary_sensor"}))
+        corrected_candidates = corrected_local_targets(slots.get("target", ""), targets(), frozenset({"cover", "binary_sensor"}), options)
         if len(corrected_candidates) != 1:
             if diagnostics is not None:
                 diagnostics[-1]["reason"] = "target_not_unique"

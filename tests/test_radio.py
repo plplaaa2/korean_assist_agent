@@ -274,3 +274,21 @@ class RadioRoutingTests(IsolatedAsyncioTestCase):
             missing = await radio.async_radio_response(Hass(), request, providers, lambda: [area, outsider], {})
             self.assertIn("찾지 못했어요", missing)
             call.assert_not_awaited()
+
+    # Correct an area only when it resolves uniquely to an exposed player.
+    # Related files: radio.py, local_tools.py.
+    async def test_misheard_area_obeys_correction_settings(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        area = SimpleNamespace(kind="area", identity="study", labels=("서재",), area_id=None, domains=frozenset())
+        player = SimpleNamespace(kind="name", identity="media_player.study", labels=("스피커",), area_id="study", domains=frozenset({"media_player"}))
+        request = SimpleNamespace(text="서제에 케이비에스 쿨 에프엠 틀어 줘")
+        call = AsyncMock(return_value=SimpleNamespace(error=False))
+        with patch.object(radio, "async_call_local_tool", call):
+            await radio.async_radio_response(Hass(), request, ["korea_radio_hacs_1"], lambda: [area, player], {"correction_enabled": True})
+            self.assertEqual(call.await_args.args[4]["entity_id"], player.identity)
+            call.reset_mock()
+            await radio.async_radio_response(Hass(), request, ["korea_radio_hacs_1"], lambda: [area, player], {"correction_enabled": True, "area_correction": False, "name_correction": False})
+            call.assert_not_awaited()

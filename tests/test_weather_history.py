@@ -374,7 +374,7 @@ class HistoryTests(IsolatedAsyncioTestCase):
                 self.assertEqual(lookup.await_args.args[4], wanted)
                 self.assertEqual(lookup.await_args.args[5], {"home", "not_home"})
 
-    # Limit phonetic corrections to one exact exposed opening target.
+    # Limit phonetic corrections to one exposed opening target.
     # Related files: history.py, conversation.py.
     async def test_misheard_close_requires_enabled_unique_opening_target(self):
         class Hass:
@@ -398,6 +398,17 @@ class HistoryTests(IsolatedAsyncioTestCase):
                 self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
                 self.assertEqual(lookup.await_args.args[4], "closed")
                 self.assertEqual(diagnostic[0]["reason"], "accepted")
+
+        # Correct the target and closing verb together, respecting the name setting.
+        # Related files: history.py, local_tools.py.
+        lookup = AsyncMock(return_value=(None, False))
+        with patch.object(history, "_find_change", lookup):
+            result = await history.async_history_response(
+                Hass(state), SimpleNamespace(text="우측 블라인더 언제 다쳤어"),
+                lambda: [cover], {MASTER: True, SPACING: True, "name_correction": True},
+            )
+        self.assertEqual(result, "최근 7일 동안 기록된 해당 상태 변화를 찾지 못했어요.")
+        lookup.assert_awaited_once()
 
         for target_list, state_value, options, expected in (
             ([cover], state, {MASTER: False, SPACING: True}, None),
