@@ -153,7 +153,8 @@ def _naver_today_speech(data, valid):
         pass
     rain_start = current.get("rain_start_time")
     normalized_start = "".join(str(rain_start or "").split())
-    if valid(rain_start) and "비안옴" not in normalized_start and "내일" not in normalized_start:
+    has_rain_today = valid(rain_start) and "비안옴" not in normalized_start and "내일" not in normalized_start
+    if has_rain_today:
         if valid(current.get("rain_probability")):
             parts.append(response("weather", "naver_probability", value=current["rain_probability"]))
         parts.append(response("weather", "naver_rain_start", value=rain_start))
@@ -180,6 +181,26 @@ def _naver_today_speech(data, valid):
         parts.append(response("weather", "naver_uv_advice"))
     if not parts:
         return response("weather", "naver_missing", day="오늘")
+    # Add clothing guidance from the current temperature and a confirmed rain start.
+    # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+    if has_rain_today:
+        parts.append(response("weather", "naver_umbrella_advice"))
+    try:
+        temperature = Decimal(str(current.get("temperature")))
+        if temperature.is_finite():
+            if temperature < 5:
+                key = "naver_clothing_cold"
+            elif temperature < 12:
+                key = "naver_clothing_coat"
+            elif temperature < 20:
+                key = "naver_clothing_light_jacket"
+            elif temperature < 28:
+                key = "naver_clothing_light"
+            else:
+                key = "naver_clothing_cool"
+            parts.append(response("weather", key))
+    except (InvalidOperation, ValueError):
+        pass
     if valid(location) and not (valid(condition) or (join and end)):
         parts.insert(0, response("weather", "naver_current_location", location=location))
     return " ".join(parts)

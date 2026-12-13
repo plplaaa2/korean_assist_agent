@@ -37,6 +37,29 @@ class WeatherTimestampTests(TestCase):
 
 
 class NaverWeatherTests(IsolatedAsyncioTestCase):
+    # Recommend clothing by current temperature and umbrellas only for confirmed rain.
+    # Related files: weather.py, responses/ko/weather.yaml.
+    def test_clothing_boundaries_and_umbrella(self):
+        for temperature, expected in ((-3, "두꺼운 겉옷"), (4.9, "두꺼운 겉옷"),
+                                      (5, "코트나 따뜻한 겉옷"), (11.9, "코트나 따뜻한 겉옷"),
+                                      (12, "가벼운 겉옷"), (19.9, "가벼운 겉옷"),
+                                      (20, "얇은 옷"), (27.9, "얇은 옷"), (28, "시원한 옷")):
+            for location in ("은평구 불광2동", "부산"):
+                with self.subTest(temperature=temperature, location=location):
+                    speech = weather._naver_speech({"location": location, "current": {"temperature": temperature, "rain_start_time": "15시"}}, True)
+                    self.assertIn(expected, speech)
+                    self.assertIn("우산을 챙겨", speech)
+        for start in (None, "비안옴", "오늘 비 안옴", "내일 00시"):
+            speech = weather._naver_speech({"current": {"temperature": 10, "rain_start_time": start}}, True)
+            self.assertNotIn("우산", speech)
+        for temperature in (None, "-", "NaN", "Infinity"):
+            speech = weather._naver_speech({"current": {"condition_text": "맑음", "temperature": temperature}}, True)
+            self.assertNotIn("겉옷", speech)
+            self.assertNotIn("옷을 입으세요", speech)
+        tomorrow = weather._naver_speech({"tomorrow": {"temp_min": 5, "temp_max": 10}, "current": {"temperature": 1, "rain_start_time": "15시"}}, False)
+        self.assertNotIn("우산", tomorrow)
+        self.assertNotIn("겉옷", tomorrow)
+
     # Keep current conditions and air warnings separate from tomorrow.
     # Related files: weather.py, responses/ko/weather.yaml.
     def test_today_details_and_grade_warnings(self):
