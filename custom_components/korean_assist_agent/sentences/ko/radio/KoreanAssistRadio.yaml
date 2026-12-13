@@ -19,6 +19,26 @@ lists:
     wildcard: true
   radio_channel:
     values:
+      # Frequency labels mirror Korea Radio services.yaml; related files: radio.py and tests/test_radio.py.
+      - {in: "(89.1|팔십구[ ]점[ ]일|팔구[ ]점[ ]일)[ (FM|에프엠)]", out: kbs_cool}
+      - {in: "(106.1|백육[ ]점[ ]일|일공육[ ]점[ ]일)[ (FM|에프엠)]", out: kbs_happy}
+      - {in: "(93.1|구십삼[ ]점[ ]일|구삼[ ]점[ ]일)[ (FM|에프엠)]", out: kbs_classic}
+      - {in: "(97.3|구십칠[ ]점[ ]삼|구칠[ ]점[ ]삼)[ (FM|에프엠)]", out: kbs_1radio}
+      - {in: "(104.9|백사[ ]점[ ]구|일공사[ ]점[ ]구)[ (FM|에프엠)]", out: kbs_3radio}
+      - {in: "(91.9|구십일[ ]점[ ]구|구일[ ]점[ ]구)[ (FM|에프엠)]", out: mbc_fm4u}
+      - {in: "(95.9|구십오[ ]점[ ]구|구오[ ]점[ ]구)[ (FM|에프엠)]", out: mbc_fm}
+      - {in: "(107.7|백칠[ ]점[ ]칠|일공칠[ ]점[ ]칠)[ (FM|에프엠)]", out: sbs_power}
+      - {in: "(103.5|백삼[ ]점[ ]오|일공삼[ ]점[ ]오)[ (FM|에프엠)]", out: sbs_love}
+      - {in: "(93.9|구십삼[ ]점[ ]구|구삼[ ]점[ ]구)[ (FM|에프엠)]", out: cbs_music}
+      - {in: "(98.1|구십팔[ ]점[ ]일|구팔[ ]점[ ]일)[ (FM|에프엠)]", out: cbs_fm}
+      - {in: "(94.5|구십사[ ]점[ ]오|구사[ ]점[ ]오)[ (FM|에프엠)]", out: ytn}
+      - {in: "(95.1|구십오[ ]점[ ]일|구오[ ]점[ ]일)[ (FM|에프엠)]", out: tbs}
+      - {in: "(100.5|백[ ]점[ ]오|일공공[ ]점[ ]오)[ (FM|에프엠)]", out: tbn}
+      - {in: "(90.7|구십[ ]점[ ]칠|구공[ ]점[ ]칠)[ (FM|에프엠)]", out: ifm}
+      - {in: "(96.1|구십육[ ]점[ ]일|구육[ ]점[ ]일)[ (FM|에프엠)]", out: kfn}
+      - {in: "(99.9|구십구[ ]점[ ]구|구구[ ]점[ ]구)[ (FM|에프엠)]", out: obs}
+      - {in: "(89.7|팔십구[ ]점[ ]칠|팔구[ ]점[ ]칠)[ (FM|에프엠)]", out: wbs}
+      - {in: "(104.5|백사[ ]점[ ]오|일공사[ ]점[ ]오)[ (FM|에프엠)]", out: ebs}
       - {in: "(KBS 쿨FM|KBS 쿨 에프엠|케이비에스 쿨 에프엠|쿨FM|쿨 에프엠)", out: kbs_cool}
       - {in: "(KBS 해피FM|KBS 해피 에프엠|케이비에스 해피 에프엠|해피FM|해피 에프엠)", out: kbs_happy}
       - {in: "(KBS 클래식FM|KBS 클래식 에프엠|케이비에스 클래식 에프엠|클래식FM|클래식 에프엠)", out: kbs_classic}

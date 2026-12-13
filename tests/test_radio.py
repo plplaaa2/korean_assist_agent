@@ -42,6 +42,26 @@ class RadioRecognitionTests(TestCase):
         match = radio._recognize_radio("KBS 쿨FM 틀어줘")
         self.assertEqual({item.name: item.value for item in match.entities_list}, {"channel": "kbs_cool"})
 
+    # Keep numeric and spoken frequency aliases aligned with the provider's channels.
+    # Related file: sentences/ko/radio/KoreanAssistRadio.yaml.
+    def test_frequency_channels(self):
+        channels = {
+            "89.1": "kbs_cool", "106.1": "kbs_happy", "93.1": "kbs_classic",
+            "97.3": "kbs_1radio", "104.9": "kbs_3radio", "91.9": "mbc_fm4u",
+            "95.9": "mbc_fm", "107.7": "sbs_power", "103.5": "sbs_love",
+            "93.9": "cbs_music", "98.1": "cbs_fm", "94.5": "ytn", "95.1": "tbs",
+            "100.5": "tbn", "90.7": "ifm", "96.1": "kfn", "99.9": "obs",
+            "89.7": "wbs", "104.5": "ebs", "팔십구 점 일": "kbs_cool",
+            "백칠 점 칠": "sbs_power", "구일 점 구 에프엠": "mbc_fm4u", "팔십구점일": "kbs_cool",
+        }
+        for spoken, channel in channels.items():
+            with self.subTest(frequency=spoken):
+                match = radio._recognize_radio(f"거실 스피커에서 {spoken} 틀어줘")
+                self.assertIsNotNone(match)
+                self.assertEqual({item.name: item.value for item in match.entities_list},
+                                 {"target": "거실 스피커", "channel": channel})
+        self.assertIsNone(radio._recognize_radio("거실 스피커에서 88.8 틀어줘"))
+
 
 class RadioRoutingTests(IsolatedAsyncioTestCase):
     async def test_playback_requires_one_provider_and_target(self):
@@ -126,6 +146,20 @@ class RadioRoutingTests(IsolatedAsyncioTestCase):
             self.assertIn("재생을 요청했어요", speech)
             self.assertEqual(resolve.call_args.args[0], "거실 스피커")
             self.assertEqual(call.await_args.args[4]["channel"], "mbc_fm4u")
+
+    async def test_frequency_follow_up(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        target = SimpleNamespace(identity="media_player.living", labels=["거실 스피커"])
+        call = AsyncMock(return_value=SimpleNamespace(error=False))
+        providers = ["korea_radio_hacs_1"]
+        with patch.object(radio, "corrected_local_targets", return_value=[target]), patch.object(radio, "async_call_local_tool", call):
+            question = await radio.async_radio_response(Hass(), SimpleNamespace(text="거실 스피커에서 라디오 켜줘"), providers, lambda: [], {})
+            result = await radio.async_radio_response(Hass(), SimpleNamespace(text="팔십구 점 일"), providers, lambda: [], {}, question)
+            self.assertIn("재생을 요청했어요", result)
+            self.assertEqual(call.await_args.args[4]["channel"], "kbs_cool")
 
     async def test_invalid_channel_does_not_play(self):
         class Hass:
