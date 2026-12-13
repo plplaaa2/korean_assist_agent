@@ -109,6 +109,35 @@ class WeatherTimestampTests(TestCase):
 
 
 class NaverWeatherTests(IsolatedAsyncioTestCase):
+    # Combine outdoor actions once and preserve separate air-quality warnings.
+    # Related files: weather.py, responses/ko/weather.yaml.
+    def test_outdoor_guidance_is_combined(self):
+        cases = (
+            ({"temperature": 3, "rain_start_time": "15시", "air_quality": {"pm10_grade": "나쁨", "uv_grade": "높음"}},
+             "외출할 때 두꺼운 겉옷을 입고 보건용 마스크를 착용하고 우산을 챙겨 주세요.", "자외선이 강하니"),
+            ({"temperature": 8, "air_quality": {"pm10_grade": "나쁨"}},
+             "외출할 때 코트나 따뜻한 겉옷을 입고 보건용 마스크를 착용해 주세요.", None),
+            ({"rain_start_time": "15시", "air_quality": {"pm10_grade": "나쁨"}},
+             "외출할 때 보건용 마스크를 착용하고 우산을 챙겨 주세요.", None),
+            ({"temperature": 15}, "외출할 때 가벼운 겉옷을 챙겨 주세요.", None),
+            ({"air_quality": {"pm10_grade": "나쁨"}}, "외출할 때 보건용 마스크를 착용해 주세요.", None),
+            ({"rain_start_time": "15시"}, "외출할 때 우산을 챙겨 주세요.", None),
+        )
+        for current, expected, warning in cases:
+            with self.subTest(current=current):
+                speech = weather._naver_speech({"location": "부산", "current": {"condition_text": "흐림", **current}}, True)
+                self.assertEqual(speech.count("외출할 때"), 1)
+                self.assertIn(expected, speech)
+                if warning:
+                    self.assertIn(warning, speech)
+                    self.assertLess(speech.index(expected), speech.index(warning))
+        assist = weather._assist_today_speech({"location": "부산", "current": {"condition": "rainy", "temperature": 3, "temperature_unit": "°C"}})
+        self.assertIn("외출할 때 두꺼운 겉옷을 입고 우산을 챙겨 주세요.", assist)
+        self.assertEqual(assist.count("외출할 때"), 1)
+        no_actions = weather._naver_speech({"current": {"condition_text": "맑음", "air_quality": {"uv_grade": "높음"}}}, True)
+        self.assertNotIn("외출할 때", no_actions)
+        self.assertIn("자외선이 강하니", no_actions)
+
     # Recommend clothing by current temperature and umbrellas only for confirmed rain.
     # Related files: weather.py, responses/ko/weather.yaml.
     def test_clothing_boundaries_and_umbrella(self):
