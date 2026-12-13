@@ -17,6 +17,27 @@ class RadioRecognitionTests(TestCase):
     def test_other_requests_do_not_match(self):
         self.assertIsNone(radio._recognize_radio("거실 스피커 볼륨 낮춰줘"))
 
+    # Preserve channel identity for Hangul-only STT transcripts.
+    # Related file: sentences/ko/radio/KoreanAssistRadio.yaml.
+    def test_hangul_channel_names(self):
+        channels = {
+            "케이비에스 쿨 에프엠": "kbs_cool", "케이비에스 해피 에프엠": "kbs_happy",
+            "케이비에스 클래식 에프엠": "kbs_classic", "케이비에스 일라디오": "kbs_1radio",
+            "케이비에스 삼라디오": "kbs_3radio", "엠비씨 에프엠포유": "mbc_fm4u",
+            "엠비씨 표준 에프엠": "mbc_fm", "에스비에스 파워 에프엠": "sbs_power",
+            "에스비에스 러브 에프엠": "sbs_love", "씨비에스 음악 에프엠": "cbs_music",
+            "씨비에스 표준 에프엠": "cbs_fm", "와이티엔 라디오": "ytn",
+            "티비에스 라디오": "tbs", "티비엔 라디오": "tbn", "아이에프엠": "ifm",
+            "케이에프엔 라디오": "kfn", "오비에스 라디오": "obs",
+            "더블유비에스 라디오": "wbs", "이비에스 에프엠": "ebs",
+        }
+        for spoken, expected in channels.items():
+            with self.subTest(channel=spoken):
+                match = radio._recognize_radio(f"거실 스피커에서 {spoken} 틀어줘")
+                self.assertIsNotNone(match)
+                self.assertEqual({item.name: item.value for item in match.entities_list},
+                                 {"target": "거실 스피커", "channel": expected})
+
     def test_channel_without_player_is_recognized(self):
         match = radio._recognize_radio("KBS 쿨FM 틀어줘")
         self.assertEqual({item.name: item.value for item in match.entities_list}, {"channel": "kbs_cool"})
