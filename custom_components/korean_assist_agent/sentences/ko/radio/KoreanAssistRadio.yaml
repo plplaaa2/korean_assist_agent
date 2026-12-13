@@ -1,19 +1,21 @@
 # Korean radio playback; related: radio.py and responses/ko/radio.yaml.
 language: ko
 intents:
-  KoreanAssistStartRadio:
-    data:
-      - sentences:
-          - "{radio_target:target}(에서|으로|로) 라디오[를] <play_radio>"
-          - "라디오[를] <play_radio>"
   KoreanAssistPlayRadio:
     data:
       - sentences:
-          - "{radio_target:target}(에서|으로|로) {radio_channel:channel}[을|를] [라디오] <play_radio>"
-          - "{radio_channel:channel}[을|를] {radio_target:target}(에서|으로|로) <play_radio>"
+          - "{radio_target:target}(에|에서|으로|로) {radio_channel:channel}[을|를] [라디오] <play_radio>"
+          - "{radio_channel:channel}[을|를] {radio_target:target}(에|에서|으로|로) <play_radio>"
+          - "{radio_target:target}(에|에서) {radio_channel:channel}[을|를] [라디오] (듣고 싶어|듣고 싶어요)"
+          - "{radio_channel:channel}[을|를] {radio_target:target}(에|에서) (듣고 싶어|듣고 싶어요)"
           - "{radio_channel:channel}[을|를] [라디오] <play_radio>"
+  KoreanAssistStartRadio:
+    data:
+      - sentences:
+          - "{radio_target:target}(에|에서|으로|로) 라디오[를] <play_radio>"
+          - "라디오[를] <play_radio>"
 expansion_rules:
-  play_radio: "(틀어|켜|재생해|들려)[[ ](줘|주세요|줄래)]"
+  play_radio: "((틀어|켜|재생해|들려)[[ ](줘|줘요|주세요|줄래|줄래요)]|재생|들려주세요)"
 lists:
   radio_target:
     wildcard: true

@@ -9,12 +9,13 @@ from pathlib import Path
 import yaml
 from hassil import Intents, recognize
 
-from .local_tools import async_call_local_tool, corrected_local_targets
+from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
 from .responses import load_responses, response
 
 _LOGGER = logging.getLogger(__name__)
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "radio" / "KoreanAssistRadio.yaml"
 _MEDIA_PLAYERS = frozenset({"media_player"})
+_RADIO_PLAY_REQUEST = re.compile(r"라디오.*(?:틀어|켜|재생|들려)|(?:틀어|켜|재생|들려).*라디오")
 
 
 # Keep playback slots only while asking for one missing value.
@@ -27,6 +28,7 @@ class RadioQuestion:
     target: str | None = None
     field: str = "channel"
     failures: int = 0
+    candidates: tuple[str, ...] = ()
 
 
 @cache
@@ -41,6 +43,20 @@ def _recognize_radio(text):
     return recognize(text, _load_intents())
 
 
+# Resolve an exact area before fuzzy device matching and preserve area scope.
+# Related files: local_tools.py, correction.py, conversation.py.
+def _area_players(label, targets):
+    key = "".join(label.casefold().split())
+    areas = [area for area in targets if area.kind == "area" and
+             any("".join(name.casefold().split()) == key for name in area.labels)]
+    if not areas:
+        return None
+    if len(areas) != 1:
+        return []
+    return [item for item in targets if item.kind == "name" and
+            "media_player" in item.domains and item.area_id == areas[0].identity]
+
+
 # Require one provider and one exposed target before playback.
 # Related files: local_tools.py, conversation.py, responses/ko/radio.yaml.
 async def async_radio_response(hass, request, providers, targets, options, question=None):
@@ -48,6 +64,10 @@ async def async_radio_response(hass, request, providers, targets, options, quest
     if question is None:
         match = await hass.async_add_executor_job(_recognize_radio, request.text)
         if match is None:
+            # Keep explicit radio playback out of the default media search intent.
+            # Related files: conversation.py, responses/ko/radio.yaml.
+            if _RADIO_PLAY_REQUEST.search(request.text):
+                return response("radio", "unrecognized")
             return None
         slots = {entity.name: entity.value for entity in match.entities_list}
         channel = slots.get("channel")
@@ -84,12 +104,23 @@ async def async_radio_response(hass, request, providers, targets, options, quest
         return RadioQuestion(response("radio", "ask_channel"), target=target)
     if not target:
         return RadioQuestion(response("radio", "ask_target"), channel, channel_name, field="target")
-    candidates = corrected_local_targets(target, targets(), _MEDIA_PLAYERS, options)
+    snapshot = targets()
+    area_players = _area_players(target, snapshot)
+    if area_players is not None:
+        exact_devices = matching_local_targets(target, snapshot, _MEDIA_PLAYERS) if area_players else []
+        candidates = list({item.identity: item for item in (*area_players, *exact_devices)}.values())
+    else:
+        candidates = corrected_local_targets(target, snapshot, _MEDIA_PLAYERS, options)
+    if question is not None and question.field == "target" and question.candidates:
+        allowed = set(question.candidates)
+        candidates = [candidate for candidate in candidates if candidate.identity in allowed]
     if len(candidates) != 1:
         if question is not None and question.field == "target":
             if question.failures:
                 return response("radio", "conversation_failed")
-            return RadioQuestion(response("radio", "retry_target"), channel, channel_name, field="target", failures=1)
+            return RadioQuestion(response("radio", "retry_target"), channel, channel_name, field="target", failures=1, candidates=question.candidates)
+        if len(candidates) > 1:
+            return RadioQuestion(response("radio", "ask_ambiguous_target"), channel, channel_name, field="target", candidates=tuple(item.identity for item in candidates))
         return response("radio", "target_ambiguous" if candidates else "target_missing")
     try:
         result = await async_call_local_tool(hass, request, selected[0], "korea_radio", {
