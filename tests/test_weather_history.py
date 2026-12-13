@@ -15,6 +15,55 @@ class WeatherTimestampTests(TestCase):
         stamp = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
         self.assertEqual(weather._forecast_date(stamp), weather._forecast_date(stamp.isoformat()))
 
+    # Preserve the requested date and location in Naver weather requests.
+    # Related files: weather.py, sentences/ko/weather/.
+    def test_today_and_tomorrow_weather_sentences(self):
+        for phrase, intent in (("오늘 부산 날씨 어때", "KoreanAssistTodayWeather"),
+                               ("내일 부산 날씨 어때", "KoreanAssistTomorrowWeather")):
+            with self.subTest(phrase=phrase):
+                match = weather._recognize(phrase)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.intent.name, intent)
+                self.assertEqual({item.name: item.value for item in match.entities_list}["location"], "부산")
+
+
+class NaverWeatherTests(IsolatedAsyncioTestCase):
+    async def test_naver_location_and_day_do_not_mix_values(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        now = weather.dt_util.now()
+        forecast_date = (now + timedelta(days=1)).isoformat()
+        data = {"location": "부산", "current": {"temperature": 10, "rain_start_time": "15시",
+                "rain_probability": 70, "rainfall": 2, "air_quality": {"pm10_grade": "좋음", "ozone_grade": "보통", "uv_grade": "낮음"}},
+                "tomorrow": {"state_am": "맑음", "temp_max": 20},
+                "forecast": [{"date": forecast_date, "rain_rate_am": 30}]}
+        call = AsyncMock(return_value=SimpleNamespace(error=False, data=data))
+        with patch.object(weather, "async_call_local_tool", call):
+            today = await weather.async_weather_response(Hass(), SimpleNamespace(text="오늘 부산 날씨 어때"), ["naver_weather_entry"])
+            tomorrow = await weather.async_weather_response(Hass(), SimpleNamespace(text="내일 부산 날씨 어때"), ["naver_weather_entry"])
+        self.assertEqual(call.await_args.args[3:], ("naver_weather__get_weather", {"location": "부산"}))
+        self.assertIn("현재 기온은 10도", today)
+        self.assertIn("비 시작 시간은 15시", today)
+        self.assertIn("미세먼지는 좋음", today)
+        self.assertNotIn("최고 기온은 20도", today)
+        self.assertIn("최고 기온은 20도", tomorrow)
+        self.assertIn("오전 강수 확률은 30퍼센트", tomorrow)
+        self.assertNotIn("현재 기온", tomorrow)
+        self.assertNotIn("미세먼지", tomorrow)
+
+    async def test_conflicting_providers_are_not_called(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        call = AsyncMock()
+        with patch.object(weather, "async_call_local_tool", call):
+            result = await weather.async_weather_response(Hass(), SimpleNamespace(text="내일 날씨 어때"), ["naver_weather_a", "assist_weather_a"])
+        self.assertEqual(result, "날씨 제공자 설정을 확인해 주세요.")
+        call.assert_not_awaited()
+
 
 class HistoryTests(IsolatedAsyncioTestCase):
     # Keep detected and cleared questions scoped to motion/presence sensors.

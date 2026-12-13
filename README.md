@@ -52,7 +52,7 @@
 | LLM 폴백 에이전트 | 로컬 처리가 실패했을 때 요청을 전달할 대화 에이전트를 선택합니다. 끄려면 **사용 안 함**을 선택합니다. | 사용 안 함 |
 | LLM 우선 사용 | 선택한 조회 항목을 로컬보다 LLM에 먼저 보내려면 켭니다. LLM 폴백 에이전트도 선택해야 합니다. | 끔 |
 | LLM 우선 조회 항목 | LLM에 먼저 보낼 조회를 선택합니다. 현재 **날씨 조회**를 선택할 수 있습니다. | 선택 없음 |
-| 로컬 Assist 도구 | 로컬에서 사용할 **Assist Alarm**, **Assist Climate**, **Assist Scheduled Control**, **Assist Weather**, **Assist History** 제공자를 선택합니다. 날씨 제공자가 여러 개면 기본 날씨 지역도 선택합니다. | 선택 없음 |
+| 로컬 Assist 도구 | 로컬에서 사용할 Assist 도구 또는 **Naver Weather** 제공자를 선택합니다. Assist Weather 지역이 여러 개면 기본 날씨 지역도 선택합니다. | 선택 없음 |
 | 상세 디버그 | Assist 디버그에 처리 단계와 결과를 상세하게 표시합니다. | 끔 |
 
 유사도는 50~95% 범위에서 5% 단위로 선택합니다. 값이 높을수록 더 비슷한 이름을 요구합니다. 기존 설정이 있는 경우 저장된 값이 기본값보다 우선합니다.
@@ -63,16 +63,17 @@
 
 ### 로컬 Assist Tools 사용
 
-현재 지원 되는 Assist Tools는 아래의 HA Assist Tools 뿐입니다.
+아래 Assist Tools 제공자와 별도로 설치한 Naver Weather 제공자를 지원합니다.
 
 로컬 도구의 한국어 응답 문구는 `custom_components/korean_assist_agent/responses/ko/`의 도구별 YAML 파일에서 관리합니다. 중괄호로 표시된 자리표시자는 유지해야 합니다. 파일 변경 후 Home Assistant를 재시작하면 반영됩니다.
 
 > [!IMPORTANT]
-> 로컬 도구를 사용하려면 Home Assistant의 마켓플레이스의 **Assist Tools** 통합을 먼저 설치하세요. 설치 방법과 제공자별 설정은 저장소 에서 확인할 수 있습니다. [Assist Tools 저장소](https://github.com/plplaaa2/ha_assist_tools)
+> Assist Tools 제공자를 사용하려면 Home Assistant의 마켓플레이스에서 **Assist Tools** 통합을 먼저 설치하세요. 설치 방법과 제공자별 설정은 [Assist Tools 저장소](https://github.com/plplaaa2/ha_assist_tools)에서 확인할 수 있습니다. Naver Weather는 별도로 설치합니다.
 
 | 제공자 | 사용 방법 | 음성 명령 예시 |
 | --- | --- | --- |
 | **Assist Weather** | 날씨 제공자를 선택하고 내일 일간 예보를 조회합니다. 지역명은 날씨 엔티티 이름 또는 별칭으로 지정합니다. | “내일 날씨 어때?”, “내일 부산 비 와?” |
+| **Naver Weather** | 네이버 날씨 통합을 설치하고 제공자를 선택합니다. Assist Weather와 동시에 선택할 수 없습니다. 지역을 말하지 않으면 네이버 날씨의 기본 지역을 사용합니다. 오늘은 현재 날씨와 강수·대기질 정보를, 내일은 오전·오후 예보와 제공되는 강수 확률을 안내합니다. 정보가 없는 항목은 생략합니다. | “오늘 부산 날씨 어때?”, “내일 제주 날씨 어때?” |
 | **Assist History** | 노출된 기기 한 대의 최근 7일 상태 변화 또는 연결 끊김·복구 시각을 조회합니다. Recorder에 보관된 이력만 사용할 수 있습니다. | “서재 등 언제 꺼졌어?”, “현관문 마지막으로 닫힌 게 언제야?”, “보일러 언제 끊겼어?” |
 
 Assist에 노출된 사람 엔티티의 `home`·`not_home` 이력도 조회할 수 있습니다. 예를 들어 “철수 언제 집에 왔어?”, “철수 언제 나갔어?”라고 물어보세요. 다른 영역 이름은 외출 상태로 간주하지 않습니다.

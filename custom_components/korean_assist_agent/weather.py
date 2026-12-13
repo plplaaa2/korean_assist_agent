@@ -1,4 +1,4 @@
-"""Handle local tomorrow forecasts. Related files: conversation.py, local_tools.py, sentences/ko/weather/."""
+"""Handle local weather forecasts. Related files: conversation.py, local_tools.py, sentences/ko/weather/."""
 
 import logging
 from datetime import datetime, timedelta
@@ -42,6 +42,46 @@ async def async_matches_weather(hass, text):
     return await hass.async_add_executor_job(_recognize, text) is not None
 
 
+# Render only values supplied for the requested day by Naver Weather.
+# Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+def _naver_speech(data, today):
+    def valid(value):
+        return value is not None and str(value).strip() not in ("", "-", "데이터 없음", "점검중")
+
+    parts = []
+    location = data.get("location")
+    if valid(location):
+        parts.append(response("weather", "naver_location", location=location, day="오늘" if today else "내일"))
+    if today:
+        current = data.get("current") or {}
+        fields = (("condition_text", "naver_condition"), ("temperature", "naver_temperature"),
+                  ("apparent_temperature", "naver_apparent"), ("rainfall", "naver_rainfall"),
+                  ("rain_probability", "naver_probability"), ("rain_start_time", "naver_rain_start"))
+        for key, template in fields:
+            value = current.get(key)
+            if valid(value) and not (key == "rain_start_time" and value == "비안옴"):
+                parts.append(response("weather", template, value=value))
+        air = current.get("air_quality") or {}
+        for key, template in (("pm10_grade", "naver_pm10"), ("pm2_5_grade", "naver_pm25"),
+                              ("ozone_grade", "naver_ozone"), ("uv_grade", "naver_uv")):
+            if valid(air.get(key)):
+                parts.append(response("weather", template, value=air[key]))
+    else:
+        tomorrow = data.get("tomorrow") or {}
+        for key, template in (("state_am", "naver_am"), ("state_pm", "naver_pm"),
+                              ("temp_min", "naver_low"), ("temp_max", "naver_high")):
+            if valid(tomorrow.get(key)):
+                parts.append(response("weather", template, value=tomorrow[key]))
+        date = dt_util.now().date() + timedelta(days=1)
+        forecast = next((item for item in data.get("forecast", []) if _forecast_date(item.get("date")) == date), {})
+        for key, template in (("rain_rate_am", "naver_rain_am"), ("rain_rate_pm", "naver_rain_pm")):
+            if valid(forecast.get(key)):
+                parts.append(response("weather", template, value=forecast[key]))
+    if len(parts) <= (1 if valid(location) else 0):
+        return response("weather", "naver_missing", day="오늘" if today else "내일")
+    return " ".join(parts)
+
+
 # Match provider labels and entity aliases before invoking the weather tool.
 # Related files: config_flow.py, local_tools.py.
 async def async_weather_response(hass, request, providers, default_provider=None):
@@ -50,10 +90,25 @@ async def async_weather_response(hass, request, providers, default_provider=None
         return None
     await hass.async_add_executor_job(load_responses)
     weather_providers = [item for item in providers if isinstance(item, str) and item.startswith("assist_weather_")]
-    if not weather_providers:
+    # Pass the spoken location directly to the separately registered Naver API.
+    # Related files: config_flow.py, responses/ko/weather.yaml.
+    naver_providers = [item for item in providers if isinstance(item, str) and item.startswith("naver_weather_")]
+    if not weather_providers and not naver_providers:
         return None
     slots = {entity.name: entity.value for entity in match.entities_list}
     location = slots.get("location")
+    today = getattr(getattr(match, "intent", None), "name", "") == "KoreanAssistTodayWeather"
+    if naver_providers:
+        if weather_providers or len(naver_providers) != 1:
+            return response("weather", "provider_conflict")
+        try:
+            result = await async_call_local_tool(hass, request, naver_providers[0], "naver_weather__get_weather", {"location": location} if location else {})
+            return response("weather", "tool_error") if result.error else _naver_speech(result.data, today)
+        except Exception as error:
+            _LOGGER.warning("Local Naver weather tool failed (%s)", type(error).__name__)
+            return response("weather", "tool_error")
+    if today:
+        return None
     available = {api.id: api for api in llm.async_get_apis(hass)}
     selected = [default_provider] if default_provider in weather_providers else weather_providers[:1] if len(weather_providers) == 1 else []
     if location:

@@ -94,25 +94,31 @@ class FallbackOptionsFlow(OptionsFlow):
         saved = options.get(FALLBACK_AGENT)
         # Show supported local providers. Related files: settings.py, alarm.py, climate.py.
         saved_providers = options.get(LOCAL_TOOL_PROVIDERS, [])
-        # Include individually registered weather providers. Related files: weather.py, settings.py.
-        selected_providers = [key for key in saved_providers if key in LOCAL_PROVIDER_LABELS or key.startswith("assist_weather_")]
+        # Select registered weather providers and prevent conflicting sources.
+        # Related files: weather.py, translations/.
+        selected_providers = [key for key in saved_providers if key in LOCAL_PROVIDER_LABELS or key.startswith(("assist_weather_", "naver_weather_"))]
         available = {api.id: api.name for api in llm.async_get_apis(self.hass)}
-        provider_labels = {**LOCAL_PROVIDER_LABELS, **{key: label for key, label in available.items() if key.startswith("assist_weather_")}}
-        provider_labels.update({key: "Assist Weather" for key in selected_providers if key not in provider_labels})
+        provider_labels = {**LOCAL_PROVIDER_LABELS, **{key: label for key, label in available.items() if key.startswith(("assist_weather_", "naver_weather_"))}}
+        provider_labels.update({key: "Naver Weather" if key.startswith("naver_weather_") else "Assist Weather" for key in selected_providers if key not in provider_labels})
         provider_choices = [
             {"value": key, "label": available.get(key, f"{label} (현재 사용할 수 없음)")}
             for key, label in provider_labels.items()
             if key in available or key in selected_providers
         ]
         weather_choices = [{"value": DISABLED, "label": "선택 안 함"}]
-        weather_choices.extend({"value": key, "label": label} for key, label in provider_labels.items() if key.startswith("assist_weather_"))
+        weather_choices.extend({"value": key, "label": label} for key, label in provider_labels.items() if key.startswith(("assist_weather_", "naver_weather_")))
         default_weather = options.get("default_weather_provider", DISABLED)
         if default_weather not in {choice["value"] for choice in weather_choices}:
             default_weather = DISABLED
         errors = {}
         if user_input is not None:
             selected = user_input.get(_FALLBACK_FIELD)
-            if selected and (selected == DISABLED or selected == saved or selected in agents):
+            chosen_tools = user_input[_LOCAL_TOOLS_SECTION][_LOCAL_PROVIDERS_FIELD]
+            naver = [key for key in chosen_tools if key.startswith("naver_weather_")]
+            assist = [key for key in chosen_tools if key.startswith("assist_weather_")]
+            if (naver and assist) or len(naver) > 1:
+                errors["base"] = "weather_provider_conflict"
+            elif selected and (selected == DISABLED or selected == saved or selected in agents):
                 # Flatten section data to retain existing option keys. Related files: settings.py, conversation.py.
                 correction = user_input[_CORRECTION_SECTION]
                 options[MASTER] = user_input[_SWITCH_FIELDS[MASTER]]
@@ -134,7 +140,8 @@ class FallbackOptionsFlow(OptionsFlow):
                 else:
                     options[FALLBACK_AGENT] = selected
                 return self.async_create_entry(title="", data=options)
-            errors[_FALLBACK_FIELD] = "invalid_agent"
+            else:
+                errors[_FALLBACK_FIELD] = "invalid_agent"
 
         choices = [{"value": DISABLED, "label": "사용 안 함"}]
         choices.extend(
