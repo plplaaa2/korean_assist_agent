@@ -1,0 +1,62 @@
+# Korean radio playback; related: radio.py and responses/ko/radio.yaml.
+language: ko
+intents:
+  KoreanAssistPlayRadio:
+    data:
+      - sentences:
+          - "{radio_target:target}(에|에서|으로|로) {radio_channel:channel}[을|를] [라디오] <play_radio>"
+          - "{radio_channel:channel}[을|를] {radio_target:target}(에|에서|으로|로) <play_radio>"
+          - "{radio_target:target}(에|에서) {radio_channel:channel}[을|를] [라디오] (듣고 싶어|듣고 싶어요)"
+          - "{radio_channel:channel}[을|를] {radio_target:target}(에|에서) (듣고 싶어|듣고 싶어요)"
+          - "{radio_channel:channel}[을|를] [라디오] <play_radio>"
+  KoreanAssistStartRadio:
+    data:
+      - sentences:
+          - "{radio_target:target}(에|에서|으로|로) 라디오[를] <play_radio>"
+          - "라디오[를] <play_radio>"
+expansion_rules:
+  play_radio: "((틀어|켜|재생해|들려)[[ ](줘|줘요|주세요|줄래|줄래요)]|재생|들려주세요)"
+lists:
+  radio_target:
+    wildcard: true
+  radio_channel:
+    values:
+      # Frequency labels mirror Korea Radio services.yaml; related files: radio.py and tests/test_radio.py.
+      - {in: "(89.1|팔십구[ ]점[ ]일|팔구[ ]점[ ]일)[ (FM|에프엠)]", out: kbs_cool}
+      - {in: "(106.1|백육[ ]점[ ]일|일공육[ ]점[ ]일)[ (FM|에프엠)]", out: kbs_happy}
+      - {in: "(93.1|구십삼[ ]점[ ]일|구삼[ ]점[ ]일)[ (FM|에프엠)]", out: kbs_classic}
+      - {in: "(97.3|구십칠[ ]점[ ]삼|구칠[ ]점[ ]삼)[ (FM|에프엠)]", out: kbs_1radio}
+      - {in: "(104.9|백사[ ]점[ ]구|일공사[ ]점[ ]구)[ (FM|에프엠)]", out: kbs_3radio}
+      - {in: "(91.9|구십일[ ]점[ ]구|구일[ ]점[ ]구)[ (FM|에프엠)]", out: mbc_fm4u}
+      - {in: "(95.9|구십오[ ]점[ ]구|구오[ ]점[ ]구)[ (FM|에프엠)]", out: mbc_fm}
+      - {in: "(107.7|백칠[ ]점[ ]칠|일공칠[ ]점[ ]칠)[ (FM|에프엠)]", out: sbs_power}
+      - {in: "(103.5|백삼[ ]점[ ]오|일공삼[ ]점[ ]오)[ (FM|에프엠)]", out: sbs_love}
+      - {in: "(93.9|구십삼[ ]점[ ]구|구삼[ ]점[ ]구)[ (FM|에프엠)]", out: cbs_music}
+      - {in: "(98.1|구십팔[ ]점[ ]일|구팔[ ]점[ ]일)[ (FM|에프엠)]", out: cbs_fm}
+      - {in: "(94.5|구십사[ ]점[ ]오|구사[ ]점[ ]오)[ (FM|에프엠)]", out: ytn}
+      - {in: "(95.1|구십오[ ]점[ ]일|구오[ ]점[ ]일)[ (FM|에프엠)]", out: tbs}
+      - {in: "(100.5|백[ ]점[ ]오|일공공[ ]점[ ]오)[ (FM|에프엠)]", out: tbn}
+      - {in: "(90.7|구십[ ]점[ ]칠|구공[ ]점[ ]칠)[ (FM|에프엠)]", out: ifm}
+      - {in: "(96.1|구십육[ ]점[ ]일|구육[ ]점[ ]일)[ (FM|에프엠)]", out: kfn}
+      - {in: "(99.9|구십구[ ]점[ ]구|구구[ ]점[ ]구)[ (FM|에프엠)]", out: obs}
+      - {in: "(89.7|팔십구[ ]점[ ]칠|팔구[ ]점[ ]칠)[ (FM|에프엠)]", out: wbs}
+      - {in: "(104.5|백사[ ]점[ ]오|일공사[ ]점[ ]오)[ (FM|에프엠)]", out: ebs}
+      - {in: "(KBS 쿨FM|KBS 쿨 에프엠|케이비에스 쿨 에프엠|쿨FM|쿨 에프엠)", out: kbs_cool}
+      - {in: "(KBS 해피FM|KBS 해피 에프엠|케이비에스 해피 에프엠|해피FM|해피 에프엠)", out: kbs_happy}
+      - {in: "(KBS 클래식FM|KBS 클래식 에프엠|케이비에스 클래식 에프엠|클래식FM|클래식 에프엠)", out: kbs_classic}
+      - {in: "(KBS 1라디오|KBS 일라디오|KBS 제1라디오|케이비에스 일라디오|케이비에스 제일라디오)", out: kbs_1radio}
+      - {in: "(KBS 3라디오|KBS 삼라디오|KBS 제3라디오|케이비에스 삼라디오|케이비에스 제삼라디오)", out: kbs_3radio}
+      - {in: "(MBC FM4U|MBC 에프엠포유|엠비씨 에프엠포유|FM4U|에프엠포유)", out: mbc_fm4u}
+      - {in: "(MBC 표준FM|MBC 표준 에프엠|MBC 라디오|엠비씨 표준 에프엠|엠비씨 라디오)", out: mbc_fm}
+      - {in: "(SBS 파워FM|SBS 파워 에프엠|에스비에스 파워 에프엠|파워FM|파워 에프엠)", out: sbs_power}
+      - {in: "(SBS 러브FM|SBS 러브 에프엠|에스비에스 러브 에프엠|러브FM|러브 에프엠)", out: sbs_love}
+      - {in: "(CBS 음악FM|CBS 음악 에프엠|CBS 뮤직FM|씨비에스 음악 에프엠|씨비에스 뮤직 에프엠)", out: cbs_music}
+      - {in: "(CBS 표준FM|CBS 표준 에프엠|CBS 라디오|씨비에스 표준 에프엠|씨비에스 라디오)", out: cbs_fm}
+      - {in: "(YTN 라디오|와이티엔 라디오)", out: ytn}
+      - {in: "(TBS|TBS 라디오|티비에스|티비에스 라디오)", out: tbs}
+      - {in: "(TBN|TBN 라디오|티비엔|티비엔 라디오)", out: tbn}
+      - {in: "(iFM|아이에프엠)", out: ifm}
+      - {in: "(KFN|KFN 라디오|케이에프엔|케이에프엔 라디오|국방FM|국방 에프엠|국방 라디오)", out: kfn}
+      - {in: "(OBS|OBS 라디오|오비에스|오비에스 라디오)", out: obs}
+      - {in: "(WBS|WBS 라디오|더블유비에스|더블유비에스 라디오|원음방송)", out: wbs}
+      - {in: "(EBS FM|EBS 라디오|이비에스 에프엠|이비에스 라디오)", out: ebs}

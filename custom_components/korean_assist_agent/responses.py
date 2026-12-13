@@ -11,7 +11,7 @@ def load_responses():
     """Load each tool's response catalog once outside the event loop."""
     directory = Path(__file__).parent / "responses" / "ko"
     catalogs = {}
-    for name in ("alarm", "climate", "scheduled_control", "weather", "history"):
+    for name in ("alarm", "climate", "scheduled_control", "weather", "history", "radio"):
         with (directory / f"{name}.yaml").open(encoding="utf-8") as file:
             catalogs[name] = yaml.safe_load(file)
     return catalogs

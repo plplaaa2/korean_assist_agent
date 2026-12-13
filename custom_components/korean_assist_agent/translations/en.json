@@ -16,7 +16,8 @@
       }
     },
     "error": {
-      "invalid_agent": "Select an available fallback conversation agent or disable fallback."
+      "invalid_agent": "Select an available fallback conversation agent or disable fallback.",
+      "weather_provider_conflict": "Choose either Assist Weather or one Naver Weather provider."
     }
   }
 }

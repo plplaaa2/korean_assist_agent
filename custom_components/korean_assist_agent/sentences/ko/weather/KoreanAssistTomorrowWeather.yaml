@@ -1,5 +1,16 @@
+# Recognize current and tomorrow forecasts for supported weather providers.
+# Related files: weather.py, tests/test_weather_history.py.
 language: ko
 intents:
+  KoreanAssistTodayWeather:
+    data:
+      - sentences:
+          - "오늘 [<location>]날씨[가|는] [<weather_question>]"
+          - "오늘 [<location>]일기 예보[를] [<weather_question>]"
+          - "오늘 [<location>]비[가] (와|와요|오니|오나요|올까|올까요|오나|오겠어|오겠어요)"
+          - "{location} 오늘 날씨[가|는] [<weather_question>]"
+          - "{location} 오늘 비[가] (와|와요|오니|오나요|올까|올까요|오나|오겠어|오겠어요)"
+          - "오늘 날씨 좀 알려[ ]줘"
   KoreanAssistTomorrowWeather:
     data:
       - sentences:
@@ -8,6 +19,15 @@ intents:
           - "내일 [<location>]비[가] (와|와요|오니|오나요|올까|올까요|오나|오겠어|오겠어요)"
           - "{location} 내일 날씨[가|는] [<weather_question>]"
           - "{location} 내일 비[가] (와|와요|오니|오나요|올까|올까요|오나|오겠어|오겠어요)"
+  KoreanAssistCurrentWeather:
+    data:
+      - sentences:
+          - "날씨[가|는] [<weather_question>]"
+          - "[바깥] 날씨[가|는] [<weather_question>]"
+          - "(지금|현재) [바깥|밖|밖에] 날씨[가|는] [<weather_question>]"
+          - "(지금|현재) [<location>]날씨[가|는] [<weather_question>]"
+          - "{location} 날씨[가|는] [<weather_question>]"
+          - "{location} 날씨 좀 알려[ ]줘"
 expansion_rules:
   location: "{location} "
   weather_question: "(어때|어때요|어떨까|어떨까요|어떤가요|뭐야|알려[[ ](줘|주세요|줄래)]|말해[[ ](줘|주세요|줄래)]|어떤지 (알려|말해)[[ ](줘|주세요|줄래)]|궁금해|궁금해요)"
