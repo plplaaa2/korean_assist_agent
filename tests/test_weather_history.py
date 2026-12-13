@@ -10,6 +10,78 @@ from custom_components.korean_assist_agent.correction import Target
 from custom_components.korean_assist_agent.settings import MASTER, SPACING
 
 
+# Preserve the original forecast and history operation during clarification.
+# Related files: weather.py, history.py, conversation.py.
+class FollowupTests(IsolatedAsyncioTestCase):
+    async def test_weather_location_keeps_tomorrow_and_cancel(self):
+        class Hass:
+            states = SimpleNamespace(get=lambda entity_id: None)
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        api = SimpleNamespace(id="assist_weather_a", name="Assist Weather: 부산", _entity_id=None)
+        registry = SimpleNamespace(async_get=lambda entity_id: None)
+        tomorrow = (weather.dt_util.now() + timedelta(days=1)).isoformat()
+        call = AsyncMock(return_value=SimpleNamespace(error=False, data={"current": {}, "forecast_daily": [{"datetime": tomorrow, "condition": "sunny"}]}))
+        with patch.object(weather.llm, "async_get_apis", return_value=[api]), patch.object(weather.entity_registry, "async_get", return_value=registry), patch.object(weather, "async_call_local_tool", call):
+            question = await weather.async_weather_response(Hass(), SimpleNamespace(text="내일 잘못된지역 날씨 어때"), [api.id])
+            self.assertIsInstance(question, weather.WeatherQuestion)
+            self.assertFalse(question.today)
+            self.assertIn("취소", await weather.async_weather_response(Hass(), SimpleNamespace(text="취소"), [api.id], question=question))
+            speech = await weather.async_weather_response(Hass(), SimpleNamespace(text="부산"), [api.id], question=question)
+            self.assertIn("내일", speech)
+            self.assertEqual(call.await_args.args[2], api.id)
+
+    async def test_weather_unresolved_does_not_use_default(self):
+        class Hass:
+            states = SimpleNamespace(get=lambda entity_id: None)
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        api = SimpleNamespace(id="assist_weather_a", name="Assist Weather: 부산", _entity_id=None)
+        call = AsyncMock()
+        with patch.object(weather.llm, "async_get_apis", return_value=[api]), patch.object(weather.entity_registry, "async_get", return_value=SimpleNamespace()), patch.object(weather, "async_call_local_tool", call):
+            question = await weather.async_weather_response(Hass(), SimpleNamespace(text="내일 없는곳 날씨 어때"), [api.id])
+            retry = await weather.async_weather_response(Hass(), SimpleNamespace(text="밖에"), [api.id], question=question)
+            self.assertEqual(retry.failures, 1)
+            result = await weather.async_weather_response(Hass(), SimpleNamespace(text="없는곳"), [api.id], question=retry)
+            self.assertIn("마쳤어요", result)
+            call.assert_not_awaited()
+
+    async def test_history_preserves_state_and_candidate_scope(self):
+        class Hass:
+            states = SimpleNamespace(get=lambda entity_id: SimpleNamespace(domain="light", attributes={}, state="off"))
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        a = Target("name", "light.a", ("조명", "거실 조명"), frozenset({"light"}))
+        b = Target("name", "light.b", ("조명", "서재 조명"), frozenset({"light"}))
+        outside = Target("name", "light.c", ("다른 등",), frozenset({"light"}))
+        finder = AsyncMock(return_value=(None, False))
+        with patch.object(history, "_find_change", finder):
+            question = await history.async_history_response(Hass(), SimpleNamespace(text="조명 언제 꺼졌어"), lambda: [a, b, outside], {})
+            self.assertIsInstance(question, history.HistoryQuestion)
+            self.assertEqual(set(question.candidates), {a.identity, b.identity})
+            retry = await history.async_history_response(Hass(), SimpleNamespace(text="다른 등"), lambda: [a, b, outside], {}, question=question)
+            self.assertEqual(retry.failures, 1)
+            finder.assert_not_awaited()
+            speech = await history.async_history_response(Hass(), SimpleNamespace(text="거실 조명"), lambda: [a, b, outside], {}, question=question)
+            self.assertIn("찾지 못했어요", speech)
+            self.assertEqual(finder.await_args.args[2:5], ("light.a", "state", "off"))
+
+    async def test_history_missing_retry_and_cancel(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        question = await history.async_history_response(Hass(), SimpleNamespace(text="없는 조명 언제 꺼졌어"), lambda: [], {})
+        self.assertIsInstance(question, history.HistoryQuestion)
+        self.assertIn("취소", await history.async_history_response(Hass(), SimpleNamespace(text="그만"), lambda: [], {}, question=question))
+        retry = await history.async_history_response(Hass(), SimpleNamespace(text="없는 스위치"), lambda: [], {}, question=question)
+        self.assertEqual(retry.failures, 1)
+        result = await history.async_history_response(Hass(), SimpleNamespace(text="또 다른 조명"), lambda: [], {}, question=retry)
+        self.assertIn("마쳤어요", result)
+
 class WeatherTimestampTests(TestCase):
     def test_accepts_datetime_and_string(self):
         stamp = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)

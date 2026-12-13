@@ -2,6 +2,7 @@
 
 import logging
 import re
+from dataclasses import dataclass
 from datetime import timedelta
 from functools import cache
 from pathlib import Path
@@ -30,6 +31,18 @@ _DETECTION_KIND_CLASSES = {
 # Related files: local_tools.py, conversation.py, sentences/ko/history/.
 _MISHEARD_CLOSE = re.compile(r"(?<=\s)(?:다쳤어|다혔어)(?=[.!?。！？]*\s*$)")
 _CLOSE_TIME_QUESTION = re.compile(r"(?:^|\s)언제(?:부터)?\s+(?:다쳤어|다혔어)(?=[.!?。！？]*\s*$)")
+
+
+# Retain recognized history semantics while asking for an exposed target.
+# Related files: conversation.py, responses/ko/history.yaml.
+@dataclass(frozen=True)
+class HistoryQuestion:
+    speech: str
+    intent: str
+    slots: dict
+    text: str
+    candidates: tuple[str, ...] = ()
+    failures: int = 0
 
 
 @cache
@@ -169,11 +182,25 @@ async def _find_change(hass, request, entity_id, mode, wanted, supported_states)
 
 # Resolve one exposed entity and render its most recent state change.
 # Related files: correction.py, local_tools.py, conversation.py.
-async def async_history_response(hass, request, targets, options, diagnostics=None):
-    match = await hass.async_add_executor_job(_recognize, request.text)
-    corrected_text = request.text
+async def async_history_response(hass, request, targets, options, diagnostics=None, question=None):
+    if question is not None:
+        text = request.text.strip()
+        await hass.async_add_executor_job(load_responses)
+        if text in ("취소", "그만", "아니", "됐어", "그만해"):
+            return response("history", "conversation_cancelled")
+        if await hass.async_add_executor_job(_recognize, text) is not None:
+            return await async_history_response(hass, request, targets, options, diagnostics)
+        if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
+            return None
+        match = None
+        corrected_text = question.text
+        name = question.intent
+        slots = {**question.slots, "target": text}
+    else:
+        match = await hass.async_add_executor_job(_recognize, request.text)
+        corrected_text = request.text
     corrected_candidates = None
-    if match is None:
+    if match is None and question is None:
         if not (options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(SPACING, SWITCH_DEFAULTS[SPACING])):
             return None
         if not _CLOSE_TIME_QUESTION.search(request.text):
@@ -204,23 +231,29 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
         if diagnostics is not None:
             diagnostics[-1].update({"reason": "accepted", "target": corrected_candidates[0].identity})
     await hass.async_add_executor_job(load_responses)
-    slots = {entity.name: entity.value for entity in match.entities_list}
+    if question is None:
+        slots = {entity.name: entity.value for entity in match.entities_list}
+        name = match.intent.name
     all_targets = targets()
     person_intents = {"KoreanAssistHistoryPersonHome": "home", "KoreanAssistHistoryPersonAway": "not_home"}
     detection_intents = {"KoreanAssistHistoryDetected": "on", "KoreanAssistHistoryDetectionCleared": "off"}
-    domains = (frozenset({"person"}) if match.intent.name in person_intents else
-               frozenset({"binary_sensor"}) if match.intent.name in detection_intents else
+    domains = (frozenset({"person"}) if name in person_intents else
+               frozenset({"binary_sensor"}) if name in detection_intents else
                frozenset(domain for target in all_targets if target.kind == "name" for domain in target.domains))
     candidates = corrected_candidates if corrected_candidates is not None else corrected_local_targets(slots["target"], all_targets, domains, options)
-    if not candidates:
-        return response("history", "missing_device")
+    if question is not None and question.candidates:
+        candidates = [candidate for candidate in candidates if candidate.identity in question.candidates]
     if len(candidates) != 1:
-        return response("history", "ambiguous")
+        if question is not None and question.failures:
+            return response("history", "conversation_failed")
+        choices = question.candidates if question is not None and question.candidates else tuple(candidate.identity for candidate in candidates) if len(candidates) > 1 else ()
+        key = "ask_ambiguous" if len(candidates) > 1 else "ask_device"
+        return HistoryQuestion(response("history", key), name, slots, corrected_text, choices, 1 if question is not None else 0)
     target = candidates[0]
     state = hass.states.get(target.identity)
     if state is None:
         return response("history", "missing_device")
-    if match.intent.name in detection_intents:
+    if name in detection_intents:
         # Reject a spoken detection kind that does not match the resolved entity.
         # Related files: correction.py, sentences/ko/history/.
         kind = slots.get("kind")
@@ -229,10 +262,10 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
             return response("history", "unsupported_detection")
         if kind is not None and device_class not in _DETECTION_KIND_CLASSES.get(kind, set()):
             return response("history", "detection_type_mismatch")
-    mode = {"KoreanAssistHistoryDisconnect": "disconnect", "KoreanAssistHistoryReconnect": "reconnect"}.get(match.intent.name, "state")
+    mode = {"KoreanAssistHistoryDisconnect": "disconnect", "KoreanAssistHistoryReconnect": "reconnect"}.get(name, "state")
     if mode == "state" and _numeric_sensor(state):
         return response("history", "numeric_sensor")
-    wanted = person_intents.get(match.intent.name) or detection_intents.get(match.intent.name) or _wanted_state(corrected_text, state)
+    wanted = person_intents.get(name) or detection_intents.get(name) or _wanted_state(corrected_text, state)
     try:
         state_values = ("home", "not_home") if state.domain == "person" else ("on", "off", "open", "closed")
         supported_states = {value for value in state_values if _state_label(state, value)}

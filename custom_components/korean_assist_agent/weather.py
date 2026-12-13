@@ -1,6 +1,8 @@
 """Handle local weather forecasts. Related files: conversation.py, local_tools.py, sentences/ko/weather/."""
 
 import logging
+import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import cache
@@ -17,6 +19,16 @@ from .responses import load_responses, response
 _LOGGER = logging.getLogger(__name__)
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "weather" / "KoreanAssistTomorrowWeather.yaml"
 _RAIN = {"rainy", "pouring", "lightning-rainy", "snowy-rainy"}
+
+
+# Keep the requested forecast period while clarifying a provider location.
+# Related files: conversation.py, responses/ko/weather.yaml.
+@dataclass(frozen=True)
+class WeatherQuestion:
+    speech: str
+    today: bool
+    candidates: tuple[str, ...] = ()
+    failures: int = 0
 
 
 @cache
@@ -257,10 +269,24 @@ def _assist_today_speech(data):
 
 # Match provider labels and entity aliases before invoking the weather tool.
 # Related files: config_flow.py, local_tools.py.
-async def async_weather_response(hass, request, providers, default_provider=None):
-    match = await hass.async_add_executor_job(_recognize, request.text)
-    if match is None:
-        return None
+async def async_weather_response(hass, request, providers, default_provider=None, question=None):
+    if question is None:
+        match = await hass.async_add_executor_job(_recognize, request.text)
+        if match is None:
+            return None
+        slots = {entity.name: entity.value for entity in match.entities_list}
+        location = slots.get("location")
+        today = getattr(getattr(match, "intent", None), "name", "") in ("KoreanAssistTodayWeather", "KoreanAssistCurrentWeather")
+    else:
+        text = request.text.strip()
+        await hass.async_add_executor_job(load_responses)
+        if text in ("취소", "그만", "아니", "됐어", "그만해"):
+            return response("weather", "conversation_cancelled")
+        if await hass.async_add_executor_job(_recognize, text) is not None:
+            return await async_weather_response(hass, request, providers, default_provider)
+        if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
+            return None
+        location, today = text, question.today
     await hass.async_add_executor_job(load_responses)
     weather_providers = [item for item in providers if isinstance(item, str) and item.startswith("assist_weather_")]
     # Pass the spoken location directly to the separately registered Naver API.
@@ -268,11 +294,14 @@ async def async_weather_response(hass, request, providers, default_provider=None
     naver_providers = [item for item in providers if isinstance(item, str) and item.startswith("naver_weather_")]
     if not weather_providers and not naver_providers:
         return None
-    slots = {entity.name: entity.value for entity in match.entities_list}
-    location = slots.get("location")
+    if question is not None and (naver_providers or not weather_providers):
+        return response("weather", "tool_error")
     if location in ("바깥", "밖", "밖에"):
+        if question is not None:
+            if question.failures:
+                return response("weather", "conversation_failed")
+            return WeatherQuestion(response("weather", "ask_location"), today, question.candidates, 1)
         location = None
-    today = getattr(getattr(match, "intent", None), "name", "") in ("KoreanAssistTodayWeather", "KoreanAssistCurrentWeather")
     if naver_providers:
         if weather_providers or len(naver_providers) != 1:
             return response("weather", "provider_conflict")
@@ -289,6 +318,8 @@ async def async_weather_response(hass, request, providers, default_provider=None
         registry = entity_registry.async_get(hass)
         selected = []
         for provider in weather_providers:
+            if question is not None and question.candidates and provider not in question.candidates:
+                continue
             api = available.get(provider)
             entity_id = getattr(api, "_entity_id", None)
             state = hass.states.get(entity_id) if entity_id else None
@@ -300,10 +331,12 @@ async def async_weather_response(hass, request, providers, default_provider=None
                 labels.extend(entry.aliases)
             if any(query == "".join(label.split()).casefold() for label in labels if label):
                 selected.append(provider)
-        if len(selected) > 1:
-            return response("weather", "ambiguous")
-        if not selected:
-            return response("weather", "location_missing", location=location)
+        if len(selected) != 1:
+            if question is not None and question.failures:
+                return response("weather", "conversation_failed")
+            choices = question.candidates if question is not None and question.candidates else tuple(selected) if len(selected) > 1 else ()
+            key = "ask_ambiguous" if len(selected) > 1 else "ask_location"
+            return WeatherQuestion(response("weather", key), today, choices, 1 if question is not None else 0)
     if not selected:
         return response("weather", "default_missing")
     try:

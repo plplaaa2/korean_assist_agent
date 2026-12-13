@@ -168,4 +168,5 @@ class LocalResponseTests(IsolatedAsyncioTestCase):
         match = SimpleNamespace(intent=SimpleNamespace(name="KoreanAssistHistoryState"), entities_list=[SimpleNamespace(name="target", value="전등")])
         with patch.object(history, "_recognize", return_value=match), patch.object(history, "corrected_local_targets", return_value=[]):
             speech = await history.async_history_response(Hass(), SimpleNamespace(text="전등 상태"), lambda: [], {})
-        self.assertEqual(speech, "해당 기기를 찾을 수 없어요.")
+        self.assertIsInstance(speech, history.HistoryQuestion)
+        self.assertIn("기기 이름", speech.speech)

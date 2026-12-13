@@ -220,9 +220,25 @@ class RadioRoutingTests(IsolatedAsyncioTestCase):
         call = AsyncMock()
         with patch.object(radio, "async_call_local_tool", call):
             result = await radio.async_radio_response(Hass(), SimpleNamespace(text="거실에서 모르는 라디오 틀어줘"), providers, lambda: [], {})
-            self.assertIn("이해하지 못했어요", result)
+            self.assertIsInstance(result, radio.RadioQuestion)
+            self.assertEqual(result.field, "channel")
             self.assertIsNone(await radio.async_radio_response(Hass(), SimpleNamespace(text="라디오 꺼줘"), providers, lambda: [], {}))
             call.assert_not_awaited()
+
+    async def test_unknown_channel_keeps_valid_area(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        area = SimpleNamespace(kind="area", identity="living", labels=("거실",), domains=frozenset(), area_id="living")
+        player = SimpleNamespace(kind="name", identity="media_player.living", labels=("거실 스피커",), domains=frozenset({"media_player"}), area_id="living")
+        call = AsyncMock(return_value=SimpleNamespace(error=False))
+        with patch.object(radio, "async_call_local_tool", call):
+            question = await radio.async_radio_response(Hass(), SimpleNamespace(text="거실에 모르는 라디오 틀어줘"), ["korea_radio_hacs_1"], lambda: [area, player], {})
+            self.assertEqual(question.target, "거실")
+            speech = await radio.async_radio_response(Hass(), SimpleNamespace(text="쿨 에프엠"), ["korea_radio_hacs_1"], lambda: [area, player], {}, question)
+            self.assertIn("재생을 요청했어요", speech)
+            self.assertEqual(call.await_args.args[4]["entity_id"], player.identity)
 
     # Area requests must never select a player from a different area.
     # Related files: radio.py, conversation.py.

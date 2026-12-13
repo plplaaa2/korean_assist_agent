@@ -67,7 +67,14 @@ async def async_radio_response(hass, request, providers, targets, options, quest
             # Keep explicit radio playback out of the default media search intent.
             # Related files: conversation.py, responses/ko/radio.yaml.
             if _RADIO_PLAY_REQUEST.search(request.text):
-                return response("radio", "unrecognized")
+                target = None
+                prefix = re.match(r"^(.+?)(?:에서|으로|에|로)\s+.+라디오", request.text.strip())
+                if prefix:
+                    spoken = prefix.group(1).strip()
+                    snapshot = targets()
+                    if _area_players(spoken, snapshot) is not None or matching_local_targets(spoken, snapshot, _MEDIA_PLAYERS):
+                        target = spoken
+                return RadioQuestion(response("radio", "retry_channel"), target=target)
             return None
         slots = {entity.name: entity.value for entity in match.entities_list}
         channel = slots.get("channel")
