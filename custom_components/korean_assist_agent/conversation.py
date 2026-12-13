@@ -36,6 +36,7 @@ from .correction import (
 )
 from .fallback import async_fallback_agents, is_weather_query
 from .history import async_history_response
+from .radio import async_radio_response
 from .scheduled_control import ScheduleQuestion, async_scheduled_control_response
 from .weather import async_matches_weather, async_weather_response
 from .settings import (
@@ -263,6 +264,11 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         if speech is None and HISTORY_PROVIDER in providers:
             speech = await async_history_response(
                 self.hass, user_input, self._correction_targets, self.entry.options, history_debug,
+            )
+        # Route radio playback through the selected provider. Related file: radio.py.
+        if speech is None and any(isinstance(item, str) and item.startswith("korea_radio_hacs_") for item in providers):
+            speech = await async_radio_response(
+                self.hass, user_input, providers, self._correction_targets, self.entry.options,
             )
         if speech is not None:
             if isinstance(speech, (AlarmQuestion, ScheduleQuestion)):

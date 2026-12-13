@@ -1,0 +1,6 @@
+requested: "{name}에서 {channel} 재생을 요청했어요."
+target_required: "어느 스피커에서 재생할지 함께 말해 주세요."
+target_missing: "재생할 스피커를 찾지 못했어요. Assist에 노출된 스피커 이름을 확인해 주세요."
+target_ambiguous: "같은 이름의 스피커가 여러 개예요. 스피커 이름을 더 정확히 말해 주세요."
+provider: "Korea Radio 제공자를 하나만 선택해 주세요."
+failed: "라디오 재생을 요청하지 못했어요. Korea Radio와 스피커 설정을 확인해 주세요."

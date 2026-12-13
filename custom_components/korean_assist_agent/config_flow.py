@@ -96,10 +96,10 @@ class FallbackOptionsFlow(OptionsFlow):
         saved_providers = options.get(LOCAL_TOOL_PROVIDERS, [])
         # Select registered weather providers and prevent conflicting sources.
         # Related files: weather.py, translations/.
-        selected_providers = [key for key in saved_providers if key in LOCAL_PROVIDER_LABELS or key.startswith(("assist_weather_", "naver_weather_"))]
+        selected_providers = [key for key in saved_providers if key in LOCAL_PROVIDER_LABELS or key.startswith(("assist_weather_", "naver_weather_", "korea_radio_hacs_"))]
         available = {api.id: api.name for api in llm.async_get_apis(self.hass)}
-        provider_labels = {**LOCAL_PROVIDER_LABELS, **{key: label for key, label in available.items() if key.startswith(("assist_weather_", "naver_weather_"))}}
-        provider_labels.update({key: "Naver Weather" if key.startswith("naver_weather_") else "Assist Weather" for key in selected_providers if key not in provider_labels})
+        provider_labels = {**LOCAL_PROVIDER_LABELS, **{key: label for key, label in available.items() if key.startswith(("assist_weather_", "naver_weather_", "korea_radio_hacs_"))}}
+        provider_labels.update({key: "Korea Radio" if key.startswith("korea_radio_hacs_") else "Naver Weather" if key.startswith("naver_weather_") else "Assist Weather" for key in selected_providers if key not in provider_labels})
         provider_choices = [
             {"value": key, "label": available.get(key, f"{label} (현재 사용할 수 없음)")}
             for key, label in provider_labels.items()

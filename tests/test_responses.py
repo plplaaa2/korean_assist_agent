@@ -13,7 +13,7 @@ class ResponseCatalogTests(TestCase):
         from string import Formatter
 
         catalogs = responses.load_responses()
-        self.assertEqual(set(catalogs), {"alarm", "climate", "scheduled_control", "weather", "history"})
+        self.assertEqual(set(catalogs), {"alarm", "climate", "scheduled_control", "weather", "history", "radio"})
         for section, catalog in catalogs.items():
             for key, template in catalog.items():
                 with self.subTest(section=section, key=key):

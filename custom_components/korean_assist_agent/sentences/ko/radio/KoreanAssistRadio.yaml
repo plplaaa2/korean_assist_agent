@@ -1,0 +1,35 @@
+# Korean radio playback; related: radio.py and responses/ko/radio.yaml.
+language: ko
+intents:
+  KoreanAssistPlayRadio:
+    data:
+      - sentences:
+          - "{radio_target:target}(에서|으로|로) {radio_channel:channel}[을|를] [라디오] <play_radio>"
+          - "{radio_channel:channel}[을|를] {radio_target:target}(에서|으로|로) <play_radio>"
+          - "{radio_channel:channel}[을|를] [라디오] <play_radio>"
+expansion_rules:
+  play_radio: "(틀어|켜|재생해|들려)[[ ](줘|주세요|줄래)]"
+lists:
+  radio_target:
+    wildcard: true
+  radio_channel:
+    values:
+      - {in: "(KBS 쿨FM|KBS 쿨 에프엠|쿨FM|쿨 에프엠)", out: kbs_cool}
+      - {in: "(KBS 해피FM|KBS 해피 에프엠|해피FM|해피 에프엠)", out: kbs_happy}
+      - {in: "(KBS 클래식FM|KBS 클래식 에프엠|클래식FM)", out: kbs_classic}
+      - {in: "(KBS 1라디오|KBS 일라디오|KBS 제1라디오)", out: kbs_1radio}
+      - {in: "(KBS 3라디오|KBS 삼라디오|KBS 제3라디오)", out: kbs_3radio}
+      - {in: "(MBC FM4U|MBC 에프엠포유|FM4U|에프엠포유)", out: mbc_fm4u}
+      - {in: "(MBC 표준FM|MBC 표준 에프엠|MBC 라디오)", out: mbc_fm}
+      - {in: "(SBS 파워FM|SBS 파워 에프엠|파워FM|파워 에프엠)", out: sbs_power}
+      - {in: "(SBS 러브FM|SBS 러브 에프엠|러브FM|러브 에프엠)", out: sbs_love}
+      - {in: "(CBS 음악FM|CBS 음악 에프엠|CBS 뮤직FM)", out: cbs_music}
+      - {in: "(CBS 표준FM|CBS 표준 에프엠|CBS 라디오)", out: cbs_fm}
+      - {in: "(YTN 라디오|와이티엔 라디오)", out: ytn}
+      - {in: "(TBS|TBS 라디오|티비에스 라디오)", out: tbs}
+      - {in: "(TBN|TBN 라디오|티비엔 라디오)", out: tbn}
+      - {in: "(iFM|아이에프엠)", out: ifm}
+      - {in: "(KFN|KFN 라디오|국방FM|국방 라디오)", out: kfn}
+      - {in: "(OBS|OBS 라디오|오비에스 라디오)", out: obs}
+      - {in: "(WBS|WBS 라디오|원음방송)", out: wbs}
+      - {in: "(EBS FM|EBS 라디오|이비에스 라디오)", out: ebs}
