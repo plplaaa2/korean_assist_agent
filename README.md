@@ -32,6 +32,14 @@
 4. **설정 → 음성 도우미**에서 사용할 어시스턴트의 대화 에이전트로 Korean Assist Agent를 선택합니다.
 5. 제어할 기기를 Assist에 노출합니다.
 
+> [!IMPORTANT]
+> 로컬 도구를 사용하려면 해당 제공자를 먼저 설치하고 설정해야 합니다.
+>
+> - 날씨·이력·알람·에어컨·예약 제어: [Assist Tools](https://github.com/plplaaa2/ha_assist_tools)
+> - 라디오: [Korea Radio 통합](https://github.com/plplaaa2/korea_radio_hacs)과 [Korea Radio 애드온](https://github.com/plplaaa2/korea_radio_addon) 또는 호환 API 서버
+>
+> 설치한 제공자는 Korean Assist Agent의 **구성 → 로컬 Assist 도구**에서 선택합니다. 자세한 내용은 [사용 가이드](USAGE.md#로컬-assist-tools-사용)를 확인하세요.
+
 **주의:** 기기 이름이 영역 이름과 겹치는 경우, 예를 들어 거실의 기기를 `거실 등`으로 설정한 경우에는 발화가 특정 기기가 아닌 영역 전체에 대한 명령으로 해석될 수 있습니다. 이때 해당 영역에 노출된 여러 조명이나 기기가 함께 켜지거나 꺼질 수 있으므로 이름과 음성 명령의 동작을 확인하세요.
 
 ## 사용 방법

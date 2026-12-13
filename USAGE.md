@@ -35,7 +35,12 @@
 로컬 도구의 한국어 응답 문구는 `custom_components/korean_assist_agent/responses/ko/`의 도구별 YAML 파일에서 관리합니다. 중괄호로 표시된 자리표시자는 유지해야 합니다. 파일 변경 후 Home Assistant를 재시작하면 반영됩니다.
 
 > [!IMPORTANT]
-> Assist Tools 제공자를 사용하려면 Home Assistant의 마켓플레이스에서 **Assist Tools** 통합을 먼저 설치하세요. 설치 방법과 제공자별 설정은 [Assist Tools 저장소](https://github.com/plplaaa2/ha_assist_tools)에서 확인할 수 있습니다.
+> 사용할 도구에 필요한 구성요소를 먼저 설치하고 설정하세요.
+>
+> - **Assist Weather, History, Alarm, Climate, Scheduled Control:** [Assist Tools 통합](https://github.com/plplaaa2/ha_assist_tools)을 설치하고 사용할 기능을 설정합니다.
+> - **Korea Radio:** [Korea Radio 통합](https://github.com/plplaaa2/korea_radio_hacs)과 [Korea Radio 애드온](https://github.com/plplaaa2/korea_radio_addon) 또는 호환 API 서버를 설치하고 연결합니다. Korea Radio 통합은 Home Assistant 2026.10.0 이상이 필요합니다.
+>
+> 설치 후 **설정 → 기기 및 서비스 → Korean Assist Agent → 구성 → 로컬 Assist 도구**에서 사용할 제공자를 선택합니다. 라디오 스피커와 제어·조회할 기기는 Assist에 노출하세요.
 
 | 제공자 | 사용 방법 | 음성 명령 예시 |
 | --- | --- | --- |
