@@ -99,35 +99,70 @@ def _naver_tomorrow_speech(data, valid):
     return " ".join(parts)
 
 
-# Render only values supplied for the requested day by Naver Weather.
+# Join current weather and validated air-quality grades from Naver.
+# Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+def _naver_today_speech(data, valid):
+    parts = []
+    location = data.get("location")
+    if valid(location):
+        parts.append(response("weather", "naver_location", location=location, day="오늘"))
+    current = data.get("current") or {}
+    condition = current.get("condition_text")
+    if valid(condition):
+        parts.append(response("weather", "naver_condition", value=condition))
+    values = []
+    for key, template in (("today_min_temp", "naver_today_low"), ("today_max_temp", "naver_today_high"),
+                          ("temperature", "naver_today_current"), ("apparent_temperature", "naver_today_apparent")):
+        degrees = _naver_degrees(current.get(key))
+        if degrees:
+            values.append(response("weather", template, value=degrees))
+    humidity = current.get("humidity")
+    if valid(humidity):
+        values.append(response("weather", "naver_humidity", value=humidity))
+    if values:
+        parts.append(response("weather", "naver_today_values", values=", ".join(values)))
+    wind = current.get("wind_speed")
+    try:
+        speed = Decimal(str(wind))
+        if speed.is_finite() and speed >= 0:
+            parts.append(response("weather", "naver_wind_calm") if speed == 0 else response("weather", "naver_wind", value=format(speed.normalize(), "f")))
+    except (InvalidOperation, ValueError):
+        pass
+    for key, template in (("rainfall", "naver_rainfall"), ("rain_probability", "naver_probability"),
+                          ("rain_start_time", "naver_rain_start")):
+        value = current.get(key)
+        if valid(value) and not (key == "rain_start_time" and value == "비안옴"):
+            parts.append(response("weather", template, value=value))
+    air = current.get("air_quality") or {}
+    normalize = lambda key: "".join(str(air.get(key) or "").split())
+    dust, fine, ozone, uv = (normalize(key) for key in ("pm10_grade", "pm2_5_grade", "ozone_grade", "uv_grade"))
+    grades = {"좋음", "보통", "나쁨", "매우나쁨"}
+    bad = {"나쁨", "매우나쁨"}
+    uv_bad = {"높음", "매우높음", "위험", "나쁨", "매우나쁨"}
+    display = {"매우나쁨": "매우 나쁨", "매우높음": "매우 높음"}
+    for grade, allowed, template in ((dust, grades, "naver_pm10"), (fine, grades, "naver_pm25"),
+                                     (ozone, grades, "naver_ozone"), (uv, grades | uv_bad | {"낮음"}, "naver_uv")):
+        if grade in allowed:
+            parts.append(response("weather", template, value=display.get(grade, grade)))
+    if dust in bad or fine in bad:
+        parts.append(response("weather", "naver_mask_advice"))
+    if ozone in bad and uv in uv_bad:
+        parts.append(response("weather", "naver_ozone_uv_advice"))
+    elif ozone in bad:
+        parts.append(response("weather", "naver_ozone_advice"))
+    elif uv in uv_bad:
+        parts.append(response("weather", "naver_uv_advice"))
+    if len(parts) <= (1 if valid(location) else 0):
+        return response("weather", "naver_missing", day="오늘")
+    return " ".join(parts)
+
+
+# Keep today and tomorrow information in separate responses.
 # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
 def _naver_speech(data, today):
     def valid(value):
         return value is not None and str(value).strip() not in ("", "-", "데이터 없음", "점검중")
-
-    if not today:
-        return _naver_tomorrow_speech(data, valid)
-    parts = []
-    location = data.get("location")
-    if valid(location):
-        parts.append(response("weather", "naver_location", location=location, day="오늘" if today else "내일"))
-    if today:
-        current = data.get("current") or {}
-        fields = (("condition_text", "naver_condition"), ("temperature", "naver_temperature"),
-                  ("apparent_temperature", "naver_apparent"), ("rainfall", "naver_rainfall"),
-                  ("rain_probability", "naver_probability"), ("rain_start_time", "naver_rain_start"))
-        for key, template in fields:
-            value = current.get(key)
-            if valid(value) and not (key == "rain_start_time" and value == "비안옴"):
-                parts.append(response("weather", template, value=value))
-        air = current.get("air_quality") or {}
-        for key, template in (("pm10_grade", "naver_pm10"), ("pm2_5_grade", "naver_pm25"),
-                              ("ozone_grade", "naver_ozone"), ("uv_grade", "naver_uv")):
-            if valid(air.get(key)):
-                parts.append(response("weather", template, value=air[key]))
-    if len(parts) <= (1 if valid(location) else 0):
-        return response("weather", "naver_missing", day="오늘" if today else "내일")
-    return " ".join(parts)
+    return _naver_today_speech(data, valid) if today else _naver_tomorrow_speech(data, valid)
 
 
 # Match provider labels and entity aliases before invoking the weather tool.
@@ -145,7 +180,9 @@ async def async_weather_response(hass, request, providers, default_provider=None
         return None
     slots = {entity.name: entity.value for entity in match.entities_list}
     location = slots.get("location")
-    today = getattr(getattr(match, "intent", None), "name", "") == "KoreanAssistTodayWeather"
+    if location in ("바깥", "밖", "밖에"):
+        location = None
+    today = getattr(getattr(match, "intent", None), "name", "") in ("KoreanAssistTodayWeather", "KoreanAssistCurrentWeather")
     if naver_providers:
         if weather_providers or len(naver_providers) != 1:
             return response("weather", "provider_conflict")

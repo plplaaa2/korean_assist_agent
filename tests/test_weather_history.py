@@ -26,8 +26,37 @@ class WeatherTimestampTests(TestCase):
                 self.assertEqual(match.intent.name, intent)
                 self.assertEqual({item.name: item.value for item in match.entities_list}["location"], "부산")
 
+        for phrase, location in (("날씨 어때", None), ("부산 날씨 알려줘", "부산"),
+                                 ("지금 밖에 날씨 어때", None)):
+            with self.subTest(phrase=phrase):
+                match = weather._recognize(phrase)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.intent.name, "KoreanAssistCurrentWeather")
+                slots = {item.name: item.value for item in match.entities_list}
+                self.assertEqual(slots.get("location"), location)
+
 
 class NaverWeatherTests(IsolatedAsyncioTestCase):
+    # Keep current conditions and air warnings separate from tomorrow.
+    # Related files: weather.py, responses/ko/weather.yaml.
+    def test_today_details_and_grade_warnings(self):
+        data = {"location": "부산", "current": {"condition_text": "맑음", "today_min_temp": -2,
+                "today_max_temp": 7, "temperature": 1, "apparent_temperature": -0.5,
+                "humidity": 50, "wind_speed": 1.2, "rainfall": 2, "rain_probability": 60,
+                "rain_start_time": "15시", "air_quality": {"pm10_grade": "매우 나쁨",
+                "pm2_5_grade": "좋음", "ozone_grade": "나쁨", "uv_grade": "매우 높음"}}}
+        result = weather._naver_speech(data, True)
+        for expected in ("최저 기온은 영하 2도", "최고 기온은 7도", "현재 기온은 1도", "체감 온도는 영하 0.5도",
+                         "습도는 50퍼센트", "초속 1.2미터", "시간당 강수량은 2밀리미터", "15시",
+                         "미세먼지는 매우 나쁨", "초미세먼지는 좋음", "오존은 나쁨", "자외선은 매우 높음",
+                         "보건용 마스크", "오존과 자외선이 높으니"):
+            self.assertIn(expected, result)
+        safe = weather._naver_speech({"current": {"wind_speed": 0, "air_quality": {"pm10_grade": "점검중", "ozone_grade": "보통"}}}, True)
+        self.assertIn("바람은 거의 불지 않아요", safe)
+        self.assertNotIn("마스크", safe)
+        self.assertNotIn("실외 활동을 줄여", safe)
+        self.assertNotIn("점검중", safe)
+
     # Combine available tomorrow values without using current air quality.
     # Related files: weather.py, responses/ko/weather.yaml.
     def test_tomorrow_summary_and_partial_values(self):
