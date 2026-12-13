@@ -106,9 +106,7 @@ def _naver_today_speech(data, valid):
     location = data.get("location")
     current = data.get("current") or {}
     condition = current.get("condition_text")
-    if valid(condition):
-        parts.append(response("weather", "naver_current_location_condition", location=location, value=condition) if valid(location)
-                     else response("weather", "naver_condition", value=condition))
+    condition_code = current.get("condition")
     values = []
     for key, template in (("today_min_temp", "naver_today_low"), ("today_max_temp", "naver_today_high"),
                           ("temperature", "naver_today_current"), ("apparent_temperature", "naver_today_apparent")):
@@ -118,7 +116,24 @@ def _naver_today_speech(data, valid):
     humidity = current.get("humidity")
     if valid(humidity):
         values.append(response("weather", "naver_humidity", value=humidity))
-    if values:
+    # Connect recognizable conditions to measurements, with a safe text fallback.
+    # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+    catalog = load_responses()["weather"]
+    key = str(condition_code).strip().lower() if valid(condition_code) else ""
+    if f"naver_now_join_{key}" not in catalog and valid(condition):
+        key = str(condition).strip().replace(" ", "")
+    join = catalog.get(f"naver_now_join_{key}")
+    end = catalog.get(f"naver_now_end_{key}")
+    if join and end:
+        prefix = response("weather", "naver_current_prefix_location", location=location) if valid(location) else response("weather", "naver_current_prefix")
+        parts.append(response("weather", "naver_current_join", prefix=prefix, condition=join, values=", ".join(values)) if values
+                     else response("weather", "naver_current_end", prefix=prefix, condition=end))
+    elif valid(condition):
+        parts.append(response("weather", "naver_current_location_condition", location=location, value=condition) if valid(location)
+                     else response("weather", "naver_condition", value=condition))
+        if values:
+            parts.append(response("weather", "naver_today_values", values=", ".join(values)))
+    elif values:
         parts.append(response("weather", "naver_today_values", values=", ".join(values)))
     wind = current.get("wind_speed")
     try:
@@ -148,10 +163,13 @@ def _naver_today_speech(data, valid):
     bad = {"나쁨", "매우나쁨", "높음", "매우높음", "위험"}
     uv_bad = {"높음", "매우높음", "위험", "나쁨", "매우나쁨"}
     display = {"매우나쁨": "매우 나쁨", "매우높음": "매우 높음"}
-    for grade, allowed, template in ((dust, bad, "naver_pm10"), (fine, bad, "naver_pm25"),
-                                     (ozone, bad, "naver_ozone"), (uv, uv_bad, "naver_uv")):
+    air_parts = []
+    for grade, allowed, template in ((dust, bad, "naver_air_pm10"), (fine, bad, "naver_air_pm25"),
+                                     (ozone, bad, "naver_air_ozone"), (uv, uv_bad, "naver_air_uv")):
         if grade in allowed:
-            parts.append(response("weather", template, value=display.get(grade, grade)))
+            air_parts.append(response("weather", template, value=display.get(grade, grade)))
+    if air_parts:
+        parts.append(response("weather", "naver_air_summary", values=", ".join(air_parts)))
     if dust in bad or fine in bad:
         parts.append(response("weather", "naver_mask_advice"))
     if ozone in bad and uv in uv_bad:
@@ -162,7 +180,7 @@ def _naver_today_speech(data, valid):
         parts.append(response("weather", "naver_uv_advice"))
     if not parts:
         return response("weather", "naver_missing", day="오늘")
-    if valid(location) and not valid(condition):
+    if valid(location) and not (valid(condition) or (join and end)):
         parts.insert(0, response("weather", "naver_current_location", location=location))
     return " ".join(parts)
 
