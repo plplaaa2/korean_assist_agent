@@ -48,14 +48,32 @@ class NaverWeatherTests(IsolatedAsyncioTestCase):
         result = weather._naver_speech(data, True)
         for expected in ("최저 기온은 영하 2도", "최고 기온은 7도", "현재 기온은 1도", "체감 온도는 영하 0.5도",
                          "습도는 50퍼센트", "초속 1.2미터", "시간당 강수량은 2밀리미터", "15시",
-                         "미세먼지는 매우 나쁨", "초미세먼지는 좋음", "오존은 나쁨", "자외선은 매우 높음",
+                         "부산의 현재 날씨는 맑음 상태예요", "미세먼지는 매우 나쁨", "오존은 나쁨", "자외선은 매우 높음",
                          "보건용 마스크", "오존과 자외선이 높으니"):
             self.assertIn(expected, result)
+        self.assertNotIn("초미세먼지는 좋음", result)
         safe = weather._naver_speech({"current": {"wind_speed": 0, "air_quality": {"pm10_grade": "점검중", "ozone_grade": "보통"}}}, True)
         self.assertIn("바람은 거의 불지 않아요", safe)
         self.assertNotIn("마스크", safe)
         self.assertNotIn("실외 활동을 줄여", safe)
         self.assertNotIn("점검중", safe)
+
+    # Apply the same concise criteria to default and explicitly requested locations.
+    # Related files: weather.py, responses/ko/weather.yaml.
+    def test_current_weather_omits_clear_air_and_dry_precipitation(self):
+        for location in ("은평구 불광2동", "부산"):
+            for no_rain in ("비안옴", "오늘 비 안옴", None, "내일 00시"):
+                with self.subTest(location=location, no_rain=no_rain):
+                    data = {"location": location, "current": {"condition_text": "흐림", "rainfall": "0.0",
+                            "rain_start_time": no_rain, "rain_probability": 30,
+                            "air_quality": {"pm10_grade": "좋음", "pm2_5_grade": "보통", "ozone_grade": "좋음", "uv_grade": "낮음"}}}
+                    result = weather._naver_speech(data, True)
+                    self.assertEqual(result, f"{location}의 현재 날씨는 흐림 상태예요.")
+        wet = {"location": "부산", "current": {"rainfall": 1, "rain_start_time": "15시", "rain_probability": 30,
+               "air_quality": {"pm10_grade": "나쁨", "uv_grade": "높음"}}}
+        result = weather._naver_speech(wet, True)
+        for expected in ("강수량은 1밀리미터", "30퍼센트", "15시", "미세먼지는 나쁨", "자외선은 높음"):
+            self.assertIn(expected, result)
 
     # Combine available tomorrow values without using current air quality.
     # Related files: weather.py, responses/ko/weather.yaml.
@@ -92,7 +110,7 @@ class NaverWeatherTests(IsolatedAsyncioTestCase):
         self.assertEqual(call.await_args.args[3:], ("naver_weather__get_weather", {"location": "부산"}))
         self.assertIn("현재 기온은 10도", today)
         self.assertIn("비 시작 시간은 15시", today)
-        self.assertIn("미세먼지는 좋음", today)
+        self.assertNotIn("미세먼지", today)
         self.assertNotIn("최고 기온은 20도", today)
         self.assertIn("최고 기온은 20도", tomorrow)
         self.assertIn("오전 강수 확률은 30퍼센트", tomorrow)

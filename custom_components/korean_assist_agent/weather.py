@@ -104,12 +104,11 @@ def _naver_tomorrow_speech(data, valid):
 def _naver_today_speech(data, valid):
     parts = []
     location = data.get("location")
-    if valid(location):
-        parts.append(response("weather", "naver_location", location=location, day="오늘"))
     current = data.get("current") or {}
     condition = current.get("condition_text")
     if valid(condition):
-        parts.append(response("weather", "naver_condition", value=condition))
+        parts.append(response("weather", "naver_current_location_condition", location=location, value=condition) if valid(location)
+                     else response("weather", "naver_condition", value=condition))
     values = []
     for key, template in (("today_min_temp", "naver_today_low"), ("today_max_temp", "naver_today_high"),
                           ("temperature", "naver_today_current"), ("apparent_temperature", "naver_today_apparent")):
@@ -128,20 +127,29 @@ def _naver_today_speech(data, valid):
             parts.append(response("weather", "naver_wind_calm") if speed == 0 else response("weather", "naver_wind", value=format(speed.normalize(), "f")))
     except (InvalidOperation, ValueError):
         pass
-    for key, template in (("rainfall", "naver_rainfall"), ("rain_probability", "naver_probability"),
-                          ("rain_start_time", "naver_rain_start")):
-        value = current.get(key)
-        if valid(value) and not (key == "rain_start_time" and value == "비안옴"):
-            parts.append(response("weather", template, value=value))
+    # Suppress zero rainfall and probabilities without a confirmed rain start today.
+    # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+    rainfall = current.get("rainfall")
+    try:
+        amount = Decimal(str(rainfall))
+        if amount.is_finite() and amount > 0:
+            parts.append(response("weather", "naver_rainfall", value=rainfall))
+    except (InvalidOperation, ValueError):
+        pass
+    rain_start = current.get("rain_start_time")
+    normalized_start = "".join(str(rain_start or "").split())
+    if valid(rain_start) and "비안옴" not in normalized_start and "내일" not in normalized_start:
+        if valid(current.get("rain_probability")):
+            parts.append(response("weather", "naver_probability", value=current["rain_probability"]))
+        parts.append(response("weather", "naver_rain_start", value=rain_start))
     air = current.get("air_quality") or {}
     normalize = lambda key: "".join(str(air.get(key) or "").split())
     dust, fine, ozone, uv = (normalize(key) for key in ("pm10_grade", "pm2_5_grade", "ozone_grade", "uv_grade"))
-    grades = {"좋음", "보통", "나쁨", "매우나쁨"}
-    bad = {"나쁨", "매우나쁨"}
+    bad = {"나쁨", "매우나쁨", "높음", "매우높음", "위험"}
     uv_bad = {"높음", "매우높음", "위험", "나쁨", "매우나쁨"}
     display = {"매우나쁨": "매우 나쁨", "매우높음": "매우 높음"}
-    for grade, allowed, template in ((dust, grades, "naver_pm10"), (fine, grades, "naver_pm25"),
-                                     (ozone, grades, "naver_ozone"), (uv, grades | uv_bad | {"낮음"}, "naver_uv")):
+    for grade, allowed, template in ((dust, bad, "naver_pm10"), (fine, bad, "naver_pm25"),
+                                     (ozone, bad, "naver_ozone"), (uv, uv_bad, "naver_uv")):
         if grade in allowed:
             parts.append(response("weather", template, value=display.get(grade, grade)))
     if dust in bad or fine in bad:
@@ -152,8 +160,10 @@ def _naver_today_speech(data, valid):
         parts.append(response("weather", "naver_ozone_advice"))
     elif uv in uv_bad:
         parts.append(response("weather", "naver_uv_advice"))
-    if len(parts) <= (1 if valid(location) else 0):
+    if not parts:
         return response("weather", "naver_missing", day="오늘")
+    if valid(location) and not valid(condition):
+        parts.insert(0, response("weather", "naver_current_location", location=location))
     return " ".join(parts)
 
 
