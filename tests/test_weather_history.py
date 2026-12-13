@@ -28,6 +28,23 @@ class WeatherTimestampTests(TestCase):
 
 
 class NaverWeatherTests(IsolatedAsyncioTestCase):
+    # Combine available tomorrow values without using current air quality.
+    # Related files: weather.py, responses/ko/weather.yaml.
+    def test_tomorrow_summary_and_partial_values(self):
+        stamp = (weather.dt_util.now() + timedelta(days=1)).isoformat()
+        data = {"location": "부산", "tomorrow": {"state_am": "맑음", "state_pm": "흐림", "temp_min": "-2.0", "temp_max": 7},
+                "forecast": [{"date": stamp, "rain_rate_am": 20, "rain_rate_pm": 60}],
+                "current": {"air_quality": {"pm10_grade": "나쁨"}}}
+        self.assertEqual(weather._naver_speech(data, False),
+                         "부산의 내일은 오전에 맑고 오후에는 흐리겠어요. 기온은 최저 영하 2도에서 최고 7도로 예상돼요. 강수 확률은 오전 20퍼센트, 오후 60퍼센트예요.")
+        partial = {"tomorrow": {"state_pm": "비", "temp_min": "-0.5", "temp_max": "-"}}
+        self.assertEqual(weather._naver_speech(partial, False),
+                         "내일은 오후에 비가 오겠어요. 최저 기온은 영하 0.5도로 예상돼요.")
+        unusual = {"tomorrow": {"state_am": "소낙 눈", "temp_min": 0}}
+        self.assertEqual(weather._naver_speech(unusual, False),
+                         "내일은 오전에 소낙 눈 예보가 있어요. 최저 기온은 0도로 예상돼요.")
+        self.assertEqual(weather._naver_speech({"tomorrow": {"temp_min": "-"}}, False), "내일 날씨 정보를 확인할 수 없어요.")
+
     async def test_naver_location_and_day_do_not_mix_values(self):
         class Hass:
             async def async_add_executor_job(self, function, *args):

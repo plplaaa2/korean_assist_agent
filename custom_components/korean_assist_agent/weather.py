@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from functools import cache
 from pathlib import Path
 
@@ -42,12 +43,70 @@ async def async_matches_weather(hass, text):
     return await hass.async_add_executor_job(_recognize, text) is not None
 
 
+# Format tomorrow's Celsius temperatures without implying missing values.
+# Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+def _naver_degrees(value):
+    try:
+        number = Decimal(str(value).strip())
+        if not number.is_finite():
+            return None
+    except (InvalidOperation, ValueError):
+        return None
+    magnitude = format(abs(number).normalize(), "f")
+    return response("weather", "naver_degrees", value=magnitude, sign="영하 " if number < 0 else "")
+
+
+# Combine the separately reported morning and afternoon forecasts.
+# Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+def _naver_tomorrow_speech(data, valid):
+    tomorrow = data.get("tomorrow") or {}
+    location = data.get("location")
+    prefix = response("weather", "naver_tomorrow_place", location=location) if valid(location) else response("weather", "naver_tomorrow_default")
+    parts = []
+    catalog = load_responses()["weather"]
+    am, pm = tomorrow.get("state_am"), tomorrow.get("state_pm")
+    if valid(am) and valid(pm):
+        connector = catalog.get(f"naver_condition_join_{am}")
+        ending = catalog.get(f"naver_condition_end_{pm}")
+        if connector and ending:
+            parts.append(response("weather", "naver_both_conditions", prefix=prefix, am=connector, pm=ending))
+        else:
+            parts.append(response("weather", "naver_both_conditions_raw", prefix=prefix, am=am, pm=pm))
+    elif valid(am) or valid(pm):
+        value, period = (am, "오전") if valid(am) else (pm, "오후")
+        ending = catalog.get(f"naver_condition_end_{value}")
+        key = "naver_one_condition" if ending else "naver_one_condition_raw"
+        parts.append(response("weather", key, prefix=prefix, period=period, value=ending or value))
+
+    low = _naver_degrees(tomorrow.get("temp_min"))
+    high = _naver_degrees(tomorrow.get("temp_max"))
+    if low and high:
+        parts.append(response("weather", "naver_temperature_range", low=low, high=high))
+    elif low or high:
+        parts.append(response("weather", "naver_temperature_one", kind="최저" if low else "최고", value=low or high))
+
+    date = dt_util.now().date() + timedelta(days=1)
+    forecast = next((item for item in data.get("forecast", []) if _forecast_date(item.get("date")) == date), {})
+    rain_am, rain_pm = forecast.get("rain_rate_am"), forecast.get("rain_rate_pm")
+    if valid(rain_am) and valid(rain_pm):
+        parts.append(response("weather", "naver_rain_both", am=rain_am, pm=rain_pm))
+    elif valid(rain_am) or valid(rain_pm):
+        parts.append(response("weather", "naver_rain_one", period="오전" if valid(rain_am) else "오후", value=rain_am if valid(rain_am) else rain_pm))
+    if not parts:
+        return response("weather", "naver_missing", day="내일")
+    if not (valid(am) or valid(pm)):
+        parts.insert(0, response("weather", "naver_location", location=location, day="내일") if valid(location) else response("weather", "naver_tomorrow_intro"))
+    return " ".join(parts)
+
+
 # Render only values supplied for the requested day by Naver Weather.
 # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
 def _naver_speech(data, today):
     def valid(value):
         return value is not None and str(value).strip() not in ("", "-", "데이터 없음", "점검중")
 
+    if not today:
+        return _naver_tomorrow_speech(data, valid)
     parts = []
     location = data.get("location")
     if valid(location):
@@ -66,17 +125,6 @@ def _naver_speech(data, today):
                               ("ozone_grade", "naver_ozone"), ("uv_grade", "naver_uv")):
             if valid(air.get(key)):
                 parts.append(response("weather", template, value=air[key]))
-    else:
-        tomorrow = data.get("tomorrow") or {}
-        for key, template in (("state_am", "naver_am"), ("state_pm", "naver_pm"),
-                              ("temp_min", "naver_low"), ("temp_max", "naver_high")):
-            if valid(tomorrow.get(key)):
-                parts.append(response("weather", template, value=tomorrow[key]))
-        date = dt_util.now().date() + timedelta(days=1)
-        forecast = next((item for item in data.get("forecast", []) if _forecast_date(item.get("date")) == date), {})
-        for key, template in (("rain_rate_am", "naver_rain_am"), ("rain_rate_pm", "naver_rain_pm")):
-            if valid(forecast.get(key)):
-                parts.append(response("weather", template, value=forecast[key]))
     if len(parts) <= (1 if valid(location) else 0):
         return response("weather", "naver_missing", day="오늘" if today else "내일")
     return " ".join(parts)
