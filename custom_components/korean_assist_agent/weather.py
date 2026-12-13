@@ -214,6 +214,47 @@ def _naver_speech(data, today):
     return _naver_today_speech(data, valid) if today else _naver_tomorrow_speech(data, valid)
 
 
+# Convert supported Assist Weather units before reusing current-weather speech.
+# Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+def _assist_today_speech(data):
+    current = data.get("current") or {}
+    unit = str(current.get("temperature_unit") or "").strip()
+
+    def celsius(value):
+        try:
+            number = Decimal(str(value))
+            if not number.is_finite() or unit not in ("°C", "°F"):
+                return None
+            return number if unit == "°C" else ((number - 32) * 5 / 9).quantize(Decimal("0.1"))
+        except (InvalidOperation, ValueError):
+            return None
+
+    converted = {"condition": current.get("condition"), "temperature": celsius(current.get("temperature"))}
+    try:
+        humidity = Decimal(str(current.get("humidity")))
+        if humidity.is_finite() and 0 <= humidity <= 100:
+            converted["humidity"] = format(humidity.normalize(), "f")
+    except (InvalidOperation, ValueError):
+        pass
+    factors = {"m/s": Decimal("1"), "km/h": Decimal("0.2777777778"), "mph": Decimal("0.44704"),
+               "kn": Decimal("0.5144444444"), "ft/s": Decimal("0.3048")}
+    wind_unit = current.get("wind_speed_unit")
+    try:
+        speed = Decimal(str(current.get("wind_speed")))
+        if speed.is_finite() and speed >= 0 and wind_unit in factors:
+            converted["wind_speed"] = (speed * factors[wind_unit]).quantize(Decimal("0.1"))
+    except (InvalidOperation, ValueError):
+        pass
+    today = dt_util.now().date()
+    forecast = next((item for item in data.get("forecast_daily", []) if _forecast_date(item.get("datetime")) == today), {})
+    converted["today_min_temp"] = celsius(forecast.get("templow"))
+    converted["today_max_temp"] = celsius(forecast.get("temperature"))
+    result = _naver_speech({"location": data.get("location"), "current": converted}, True)
+    if current.get("condition") in _RAIN:
+        result += " " + response("weather", "naver_umbrella_advice")
+    return result
+
+
 # Match provider labels and entity aliases before invoking the weather tool.
 # Related files: config_flow.py, local_tools.py.
 async def async_weather_response(hass, request, providers, default_provider=None):
@@ -241,8 +282,6 @@ async def async_weather_response(hass, request, providers, default_provider=None
         except Exception as error:
             _LOGGER.warning("Local Naver weather tool failed (%s)", type(error).__name__)
             return response("weather", "tool_error")
-    if today:
-        return None
     available = {api.id: api for api in llm.async_get_apis(hass)}
     selected = [default_provider] if default_provider in weather_providers else weather_providers[:1] if len(weather_providers) == 1 else []
     if location:
@@ -271,6 +310,8 @@ async def async_weather_response(hass, request, providers, default_provider=None
         result = await async_call_local_tool(hass, request, selected[0], "assist_weather__get_weather", {})
         if result.error:
             return response("weather", "tool_error")
+        if today:
+            return _assist_today_speech(result.data)
         tomorrow = dt_util.now().date() + timedelta(days=1)
         forecast = next((item for item in result.data.get("forecast_daily", [])
                          if _forecast_date(item.get("datetime")) == tomorrow), None)

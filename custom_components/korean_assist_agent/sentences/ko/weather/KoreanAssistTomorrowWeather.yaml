@@ -1,4 +1,4 @@
-# Recognize today for Naver Weather and tomorrow for either provider.
+# Recognize current and tomorrow forecasts for supported weather providers.
 # Related files: weather.py, tests/test_weather_history.py.
 language: ko
 intents:

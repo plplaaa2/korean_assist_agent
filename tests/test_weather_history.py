@@ -169,6 +169,47 @@ class NaverWeatherTests(IsolatedAsyncioTestCase):
         call.assert_not_awaited()
 
 
+# Verify only supported Assist Weather values contribute to today's advice.
+# Related files: weather.py, responses/ko/weather.yaml.
+class AssistCurrentWeatherTests(IsolatedAsyncioTestCase):
+    def test_units_rain_and_missing_information(self):
+        for condition, temperature, unit, expected in (
+            ("rainy", 5, "°C", "코트나 따뜻한 겉옷"),
+            ("sunny", 50, "°F", "코트나 따뜻한 겉옷"),
+            ("snowy-rainy", 28, "°C", "시원한 옷"),
+        ):
+            with self.subTest(condition=condition, temperature=temperature, unit=unit):
+                speech = weather._assist_today_speech({"location": "부산", "current": {"condition": condition,
+                    "temperature": temperature, "temperature_unit": unit, "wind_speed": 36,
+                    "wind_speed_unit": "km/h", "humidity": 50}, "forecast_daily": []})
+                self.assertIn("부산의 현재 날씨는", speech)
+                self.assertIn(expected, speech)
+                self.assertIn("초속 10미터", speech)
+                self.assertIn("습도는 50퍼센트", speech)
+                self.assertEqual("우산을 챙겨" in speech, condition in weather._RAIN)
+        unknown = weather._assist_today_speech({"current": {"condition": "sunny", "temperature": 40,
+            "temperature_unit": "unknown", "wind_speed": 3}, "forecast_daily": []})
+        self.assertNotIn("기온", unknown)
+        self.assertNotIn("옷을", unknown)
+        self.assertNotIn("초속", unknown)
+        self.assertNotIn("우산", unknown)
+        self.assertNotIn("강수 확률", unknown)
+
+    async def test_today_routes_to_assist_tool(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        match = SimpleNamespace(intent=SimpleNamespace(name="KoreanAssistCurrentWeather"), entities_list=[])
+        call = AsyncMock(return_value=SimpleNamespace(error=False, data={"location": "집",
+            "current": {"condition": "rainy", "temperature": 4, "temperature_unit": "°C"}, "forecast_daily": []}))
+        with patch.object(weather, "_recognize", return_value=match), patch.object(weather.llm, "async_get_apis", return_value=[], create=True), patch.object(weather, "async_call_local_tool", call):
+            speech = await weather.async_weather_response(Hass(), SimpleNamespace(text="날씨 어때"), ["assist_weather_home"])
+        self.assertIn("두꺼운 겉옷", speech)
+        self.assertIn("우산을 챙겨", speech)
+        self.assertEqual(call.await_args.args[3:], ("assist_weather__get_weather", {}))
+
+
 class HistoryTests(IsolatedAsyncioTestCase):
     # Keep detected and cleared questions scoped to motion/presence sensors.
     # Related files: history.py, sentences/ko/history/, responses/ko/history.yaml.
