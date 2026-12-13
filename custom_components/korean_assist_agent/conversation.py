@@ -36,7 +36,7 @@ from .correction import (
 )
 from .fallback import async_fallback_agents, is_weather_query
 from .history import async_history_response
-from .radio import async_radio_response
+from .radio import RadioQuestion, async_radio_response
 from .scheduled_control import ScheduleQuestion, async_scheduled_control_response
 from .weather import async_matches_weather, async_weather_response
 from .settings import (
@@ -78,6 +78,7 @@ _TARGET_RETRY_PROMPT = "대상을 찾지 못했어요. 명령을 다시 말해 �
 _TARGET_RETRY_MARKER = object()
 _ALARM_QUESTION_MARKER = object()
 _SCHEDULE_QUESTION_MARKER = object()
+_RADIO_QUESTION_MARKER = object()
 _SCENE_TEMPLATES = {
     "{name} [장면|모드] [활성화|<turn>] [켜|작동|켜줘|켜줄래]",
     "{area}에서 {name} 장면 켜줘",
@@ -234,7 +235,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         previous = history[-1] if history else None
         pending = previous.native if isinstance(previous, AssistantContent) else None
         alarm_question = None
-        if isinstance(pending, tuple) and len(pending) == 4 and pending[0] in (_ALARM_QUESTION_MARKER, _SCHEDULE_QUESTION_MARKER):
+        if isinstance(pending, tuple) and len(pending) == 4 and pending[0] in (_ALARM_QUESTION_MARKER, _SCHEDULE_QUESTION_MARKER, _RADIO_QUESTION_MARKER):
             if monotonic() - pending[1] < 120 and pending[2] == (user_input.device_id, user_input.satellite_id):
                 alarm_question = pending[3]
         if ALARM_PROVIDER in providers and isinstance(alarm_question, AlarmQuestion):
@@ -242,6 +243,10 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         elif SCHEDULED_CONTROL_PROVIDER in providers and isinstance(alarm_question, ScheduleQuestion):
             speech = await async_scheduled_control_response(
                 self.hass, user_input, self._correction_targets, self.entry.options, alarm_question,
+            )
+        elif isinstance(alarm_question, RadioQuestion) and any(isinstance(item, str) and item.startswith("korea_radio_hacs_") for item in providers):
+            speech = await async_radio_response(
+                self.hass, user_input, providers, self._correction_targets, self.entry.options, alarm_question,
             )
         # Honor weather LLM priority before the local forecast. Related files: weather.py, fallback.py.
         weather_llm_first = self.entry.options.get(LLM_FIRST, False) and weather_priority_selected(self.entry.options)
@@ -271,7 +276,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 self.hass, user_input, providers, self._correction_targets, self.entry.options,
             )
         if speech is not None:
-            if isinstance(speech, (AlarmQuestion, ScheduleQuestion)):
+            if isinstance(speech, (AlarmQuestion, ScheduleQuestion, RadioQuestion)):
                 if not hasattr(chat_log, "async_add_assistant_content_without_tools"):
                     speech = speech.speech
                 else:
@@ -280,7 +285,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                             agent_id=user_input.agent_id,
                             content=speech.speech,
                             native=(
-                                _ALARM_QUESTION_MARKER if isinstance(speech, AlarmQuestion) else _SCHEDULE_QUESTION_MARKER,
+                                _ALARM_QUESTION_MARKER if isinstance(speech, AlarmQuestion) else _SCHEDULE_QUESTION_MARKER if isinstance(speech, ScheduleQuestion) else _RADIO_QUESTION_MARKER,
                                 monotonic(), (user_input.device_id, user_input.satellite_id), speech,
                             ),
                         )

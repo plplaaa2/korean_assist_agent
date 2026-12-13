@@ -1,6 +1,11 @@
 # Korean radio playback; related: radio.py and responses/ko/radio.yaml.
 language: ko
 intents:
+  KoreanAssistStartRadio:
+    data:
+      - sentences:
+          - "{radio_target:target}(에서|으로|로) 라디오[를] <play_radio>"
+          - "라디오[를] <play_radio>"
   KoreanAssistPlayRadio:
     data:
       - sentences:

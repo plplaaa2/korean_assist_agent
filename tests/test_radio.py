@@ -80,7 +80,79 @@ class RadioRoutingTests(IsolatedAsyncioTestCase):
         target = SimpleNamespace(identity="media_player.living", labels=["거실 스피커"])
         with patch.object(radio, "corrected_local_targets", return_value=[target]), patch.object(radio, "async_call_local_tool", call):
             speech = await radio.async_radio_response(Hass(), SimpleNamespace(text="KBS 쿨FM 틀어줘"), ["korea_radio_hacs_1"], lambda: [], {})
-            self.assertIn("어느 스피커", speech)
+            self.assertIsInstance(speech, radio.RadioQuestion)
+            self.assertIn("어느 스피커", speech.speech)
             call.assert_not_awaited()
             speech = await radio.async_radio_response(Hass(), SimpleNamespace(text="거실 스피커에서 KBS 쿨FM 틀어줘"), ["korea_radio_hacs_1"], lambda: [], {})
             self.assertIn("요청하지 못했어요", speech)
+
+    # Exercise missing channel and target across turns without touching a player.
+    # Related files: radio.py, conversation.py, KoreanAssistRadio.yaml.
+    async def test_follow_up_channel_then_target(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        hass = Hass()
+        providers = ["korea_radio_hacs_1"]
+        target = SimpleNamespace(identity="media_player.living", labels=["거실 스피커"])
+        call = AsyncMock(return_value=SimpleNamespace(error=False))
+        with patch.object(radio, "corrected_local_targets", return_value=[target]), patch.object(radio, "async_call_local_tool", call):
+            question = await radio.async_radio_response(hass, SimpleNamespace(text="라디오 켜줘"), providers, lambda: [], {})
+            self.assertEqual(question.field, "channel")
+            question = await radio.async_radio_response(hass, SimpleNamespace(text="케이비에스 쿨 에프엠"), providers, lambda: [], {}, question)
+            self.assertEqual(question.field, "target")
+            call.assert_not_awaited()
+            speech = await radio.async_radio_response(hass, SimpleNamespace(text="거실 스피커"), providers, lambda: [], {}, question)
+            self.assertIn("재생을 요청했어요", speech)
+            self.assertEqual(call.await_args.args[4], {"entity_id": target.identity, "channel": "kbs_cool"})
+
+    async def test_follow_up_preserves_target_and_cancels(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        hass = Hass()
+        providers = ["korea_radio_hacs_1"]
+        target = SimpleNamespace(identity="media_player.living", labels=["거실 스피커"])
+        call = AsyncMock(return_value=SimpleNamespace(error=False))
+        with patch.object(radio, "corrected_local_targets", return_value=[target]) as resolve, patch.object(radio, "async_call_local_tool", call):
+            question = await radio.async_radio_response(hass, SimpleNamespace(text="거실 스피커에서 라디오 켜줘"), providers, lambda: [], {})
+            self.assertEqual(question.target, "거실 스피커")
+            cancelled = await radio.async_radio_response(hass, SimpleNamespace(text="취소"), providers, lambda: [], {}, question)
+            self.assertIn("취소", cancelled)
+            call.assert_not_awaited()
+            speech = await radio.async_radio_response(hass, SimpleNamespace(text="에프엠포유"), providers, lambda: [], {}, question)
+            self.assertIn("재생을 요청했어요", speech)
+            self.assertEqual(resolve.call_args.args[0], "거실 스피커")
+            self.assertEqual(call.await_args.args[4]["channel"], "mbc_fm4u")
+
+    async def test_invalid_channel_does_not_play(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        call = AsyncMock()
+        with patch.object(radio, "async_call_local_tool", call):
+            question = await radio.async_radio_response(Hass(), SimpleNamespace(text="라디오 켜줘"), ["korea_radio_hacs_1"], lambda: [], {})
+            question = await radio.async_radio_response(Hass(), SimpleNamespace(text="모르는 채널"), ["korea_radio_hacs_1"], lambda: [], {}, question)
+            self.assertEqual(question.failures, 1)
+            result = await radio.async_radio_response(Hass(), SimpleNamespace(text="모르는 채널"), ["korea_radio_hacs_1"], lambda: [], {}, question)
+            self.assertIn("마쳤어요", result)
+            call.assert_not_awaited()
+
+    async def test_new_command_and_unknown_speaker_do_not_play(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        providers = ["korea_radio_hacs_1"]
+        call = AsyncMock()
+        with patch.object(radio, "corrected_local_targets", return_value=[]), patch.object(radio, "async_call_local_tool", call):
+            question = await radio.async_radio_response(Hass(), SimpleNamespace(text="라디오 켜줘"), providers, lambda: [], {})
+            unrelated = await radio.async_radio_response(Hass(), SimpleNamespace(text="거실 불 꺼줘"), providers, lambda: [], {}, question)
+            self.assertIsNone(unrelated)
+            question = await radio.async_radio_response(Hass(), SimpleNamespace(text="쿨 에프엠"), providers, lambda: [], {}, question)
+            question = await radio.async_radio_response(Hass(), SimpleNamespace(text="없는 스피커"), providers, lambda: [], {}, question)
+            self.assertEqual(question.failures, 1)
+            call.assert_not_awaited()
