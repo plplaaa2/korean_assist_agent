@@ -99,7 +99,8 @@ class WeatherTimestampTests(TestCase):
                 self.assertEqual({item.name: item.value for item in match.entities_list}["location"], "부산")
 
         for phrase, location in (("날씨 어때", None), ("부산 날씨 알려줘", "부산"),
-                                 ("지금 밖에 날씨 어때", None)):
+                                 ("지금 밖에 날씨 어때", None), ("지금 날씨 어때", None),
+                                 ("현재 바깥 날씨 어때", None), ("지금 부산 날씨 어때", "부산")):
             with self.subTest(phrase=phrase):
                 match = weather._recognize(phrase)
                 self.assertIsNotNone(match)
@@ -224,7 +225,7 @@ class NaverWeatherTests(IsolatedAsyncioTestCase):
                 "forecast": [{"date": stamp, "rain_rate_am": 20, "rain_rate_pm": 60}],
                 "current": {"air_quality": {"pm10_grade": "나쁨"}}}
         self.assertEqual(weather._naver_speech(data, False),
-                         "부산의 내일은 오전에 맑고 오후에는 흐리겠어요. 기온은 최저 영하 2도에서 최고 7도로 예상돼요. 강수 확률은 오전 20퍼센트, 오후 60퍼센트예요.")
+                         "부산의 내일은 오전에 맑고 오후에는 흐리겠어요. 기온은 최저 영하 2도에서 최고 7도로 예상돼요.")
         partial = {"tomorrow": {"state_pm": "비", "temp_min": "-0.5", "temp_max": "-"}}
         self.assertEqual(weather._naver_speech(partial, False),
                          "내일은 오후에 비가 오겠어요. 최저 기온은 영하 0.5도로 예상돼요.")
@@ -232,6 +233,21 @@ class NaverWeatherTests(IsolatedAsyncioTestCase):
         self.assertEqual(weather._naver_speech(unusual, False),
                          "내일은 오전에 소낙 눈 예보가 있어요. 최저 기온은 0도로 예상돼요.")
         self.assertEqual(weather._naver_speech({"tomorrow": {"temp_min": "-"}}, False), "내일 날씨 정보를 확인할 수 없어요.")
+
+    # Combine identical periods and suppress rain probabilities without rain.
+    # Related files: weather.py, responses/ko/weather.yaml.
+    def test_tomorrow_matching_periods_and_rain(self):
+        stamp = (weather.dt_util.now() + timedelta(days=1)).isoformat()
+        def speak(am, pm, rain_am, rain_pm):
+            return weather._naver_speech({"tomorrow": {"state_am": am, "state_pm": pm},
+                "forecast": [{"date": stamp, "rain_rate_am": rain_am, "rain_rate_pm": rain_pm}]}, False)
+        self.assertEqual(speak("맑음", "맑음", 20, 20), "내일은 맑겠어요.")
+        self.assertEqual(speak("비", "비", 60, "60"), "내일은 비가 오겠어요. 강수 확률은 60퍼센트예요.")
+        self.assertEqual(speak("흐림", "소나기", 20, 60), "내일은 오전에 흐리고 오후에는 소나기가 오겠어요. 강수 확률은 오전 20퍼센트, 오후 60퍼센트예요.")
+        self.assertIn("강수 확률은 40퍼센트", speak("비 또는 눈", "비 또는 눈", 40, 40))
+        self.assertIn("오후 강수 확률은 60퍼센트", speak(None, "비", None, 60))
+        self.assertNotIn("강수 확률", speak("눈", None, 30, 40))
+        self.assertEqual(speak("안개", "안개", None, None), "내일은 안개 예보예요.")
 
     async def test_naver_location_and_day_do_not_mix_values(self):
         class Hass:
@@ -254,7 +270,7 @@ class NaverWeatherTests(IsolatedAsyncioTestCase):
         self.assertNotIn("미세먼지", today)
         self.assertNotIn("최고 기온은 20도", today)
         self.assertIn("최고 기온은 20도", tomorrow)
-        self.assertIn("오전 강수 확률은 30퍼센트", tomorrow)
+        self.assertNotIn("강수 확률", tomorrow)
         self.assertNotIn("현재 기온", tomorrow)
         self.assertNotIn("미세먼지", tomorrow)
 

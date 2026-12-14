@@ -236,7 +236,8 @@ class RadioRoutingTests(IsolatedAsyncioTestCase):
             result = await radio.async_radio_response(Hass(), SimpleNamespace(text="거실에서 모르는 라디오 틀어줘"), providers, lambda: [], {})
             self.assertIsInstance(result, radio.RadioQuestion)
             self.assertEqual(result.field, "channel")
-            self.assertIsNone(await radio.async_radio_response(Hass(), SimpleNamespace(text="라디오 꺼줘"), providers, lambda: [], {}))
+            stop = await radio.async_radio_response(Hass(), SimpleNamespace(text="라디오 꺼줘"), providers, lambda: [], {})
+            self.assertEqual(stop.field, "stop_target")
             call.assert_not_awaited()
 
     async def test_unknown_channel_keeps_valid_area(self):
@@ -306,3 +307,62 @@ class RadioRoutingTests(IsolatedAsyncioTestCase):
             call.reset_mock()
             await radio.async_radio_response(Hass(), request, ["korea_radio_hacs_1"], lambda: [area, player], {"correction_enabled": True, "area_correction": False, "name_correction": False})
             call.assert_not_awaited()
+
+    # Keep an explicit device name when area correction is enabled.
+    # Related files: radio.py, local_tools.py.
+    async def test_explicit_missing_device_does_not_select_area_player(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        area = SimpleNamespace(kind="area", identity="room", labels=("작은방",), area_id=None, domains=frozenset())
+        player = SimpleNamespace(kind="name", identity="media_player.speaker", labels=("스피커",), area_id="room", domains=frozenset({"media_player"}))
+        call = AsyncMock(return_value=SimpleNamespace(error=False))
+        options = {"correction_enabled": True, "name_correction": False}
+        with patch.object(radio, "async_call_local_tool", call):
+            for name in ("작은방 TV", "작은방TV", "작은방 2"):
+                with self.subTest(name=name):
+                    await radio.async_radio_response(Hass(), SimpleNamespace(text=f"{name}에서 89.1 틀어줘"), ["korea_radio_hacs_1"], lambda: [area, player], options)
+                    call.assert_not_awaited()
+            await radio.async_radio_response(Hass(), SimpleNamespace(text="작은방에서 89.1 틀어줘"), ["korea_radio_hacs_1"], lambda: [area, player], options)
+            self.assertEqual(call.await_args.args[4]["entity_id"], player.identity)
+
+    # Stop only one exposed player in the specified or caller's area.
+    # Related files: radio.py, KoreanAssistRadio.yaml.
+    async def test_stop_radio_area_caller_and_followup(self):
+        class Hass:
+            services = SimpleNamespace(async_call=AsyncMock())
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        hass = Hass()
+        areas = [SimpleNamespace(kind="area", identity="study", labels=("서재",), domains=frozenset(), area_id="study"),
+                 SimpleNamespace(kind="area", identity="living", labels=("거실",), domains=frozenset(), area_id="living")]
+        players = [SimpleNamespace(kind="name", identity="media_player.study", labels=("서재 스피커",), domains=frozenset({"media_player"}), area_id="study"),
+                   SimpleNamespace(kind="name", identity="media_player.living", labels=("거실 스피커",), domains=frozenset({"media_player"}), area_id="living")]
+        device = SimpleNamespace()
+        registry = SimpleNamespace(async_get=lambda device_id: device)
+        providers = ["korea_radio_hacs_1"]
+        with patch.object(radio.device_registry, "async_get", return_value=registry, create=True), patch.object(radio.device_registry, "async_get_effective_area_id", return_value="study", create=True):
+            for text in ("라디오 꺼줘", "라디오 멈춰줘", "라디오 정지해줘", "라디오 중지해 주세요"):
+                with self.subTest(text=text):
+                    await radio.async_radio_response(hass, SimpleNamespace(text=text, device_id="caller", context=None), providers, lambda: areas + players, {})
+                    self.assertEqual(hass.services.async_call.await_args.args[2]["entity_id"], players[0].identity)
+            await radio.async_radio_response(hass, SimpleNamespace(text="거실에서 라디오 꺼줘", device_id="caller", context=None), providers, lambda: areas + players, {})
+            self.assertEqual(hass.services.async_call.await_args.args[2]["entity_id"], players[1].identity)
+            hass.services.async_call.reset_mock()
+            question = await radio.async_radio_response(hass, SimpleNamespace(text="라디오 꺼줘", device_id=None, context=None), providers, lambda: areas + players, {})
+            self.assertEqual(question.field, "stop_target")
+            hass.services.async_call.assert_not_awaited()
+            await radio.async_radio_response(hass, SimpleNamespace(text="서재 스피커", context=None), providers, lambda: areas + players, {}, question)
+            self.assertEqual(hass.services.async_call.await_args.args[2]["entity_id"], players[0].identity)
+            second = SimpleNamespace(kind="name", identity="media_player.second", labels=("다른 스피커",), domains=frozenset({"media_player"}), area_id="study")
+            hass.services.async_call.reset_mock()
+            question = await radio.async_radio_response(hass, SimpleNamespace(text="라디오 꺼줘", device_id="caller", context=None), providers, lambda: areas + players + [second], {})
+            self.assertEqual(set(question.candidates), {players[0].identity, second.identity})
+            hass.services.async_call.assert_not_awaited()
+            retry = await radio.async_radio_response(hass, SimpleNamespace(text="거실 스피커", context=None), providers, lambda: areas + players + [second], {}, question)
+            self.assertEqual(retry.failures, 1)
+            hass.services.async_call.assert_not_awaited()
+            await radio.async_radio_response(hass, SimpleNamespace(text="다른 스피커", context=None), providers, lambda: areas + players + [second], {}, question)
+            self.assertEqual(hass.services.async_call.await_args.args[2]["entity_id"], second.identity)

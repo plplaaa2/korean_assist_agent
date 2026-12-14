@@ -77,7 +77,13 @@ def _naver_tomorrow_speech(data, valid):
     parts = []
     catalog = load_responses()["weather"]
     am, pm = tomorrow.get("state_am"), tomorrow.get("state_pm")
-    if valid(am) and valid(pm):
+    # Summarize matching periods and announce probabilities only for rain forecasts.
+    # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
+    if valid(am) and valid(pm) and str(am).strip() == str(pm).strip():
+        value = str(am).strip()
+        ending = catalog.get(f"naver_condition_end_{value}")
+        parts.append(response("weather", "naver_same_condition" if ending else "naver_same_condition_raw", prefix=prefix, value=ending or value))
+    elif valid(am) and valid(pm):
         connector = catalog.get(f"naver_condition_join_{am}")
         ending = catalog.get(f"naver_condition_end_{pm}")
         if connector and ending:
@@ -100,10 +106,20 @@ def _naver_tomorrow_speech(data, valid):
     date = dt_util.now().date() + timedelta(days=1)
     forecast = next((item for item in data.get("forecast", []) if _forecast_date(item.get("date")) == date), {})
     rain_am, rain_pm = forecast.get("rain_rate_am"), forecast.get("rain_rate_pm")
-    if valid(rain_am) and valid(rain_pm):
-        parts.append(response("weather", "naver_rain_both", am=rain_am, pm=rain_pm))
-    elif valid(rain_am) or valid(rain_pm):
-        parts.append(response("weather", "naver_rain_one", period="오전" if valid(rain_am) else "오후", value=rain_am if valid(rain_am) else rain_pm))
+    rain_expected = any(valid(value) and ("비" in str(value) or "소나기" in str(value))
+                        for value in (am, pm))
+    if rain_expected:
+        if valid(rain_am) and valid(rain_pm):
+            try:
+                equal_rain = Decimal(str(rain_am).strip()) == Decimal(str(rain_pm).strip())
+            except InvalidOperation:
+                equal_rain = str(rain_am).strip() == str(rain_pm).strip()
+            if equal_rain:
+                parts.append(response("weather", "naver_rain_same", value=rain_am))
+            else:
+                parts.append(response("weather", "naver_rain_both", am=rain_am, pm=rain_pm))
+        elif valid(rain_am) or valid(rain_pm):
+            parts.append(response("weather", "naver_rain_one", period="오전" if valid(rain_am) else "오후", value=rain_am if valid(rain_am) else rain_pm))
     if not parts:
         return response("weather", "naver_missing", day="내일")
     if not (valid(am) or valid(pm)):

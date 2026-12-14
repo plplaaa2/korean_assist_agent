@@ -1,4 +1,8 @@
 requested: "{name}에서 {channel} 재생을 요청했어요."
+stopped: "{name}에 재생 정지를 요청했어요."
+stop_ask_target: "어느 스피커의 라디오를 끌까요?"
+stop_ambiguous: "스피커가 여러 개예요. 어느 스피커의 라디오를 끌까요?"
+stop_failed: "스피커의 재생을 정지하지 못했어요."
 target_required: "어느 스피커에서 재생할지 함께 말해 주세요."
 target_missing: "재생할 스피커를 찾지 못했어요. Assist에 노출된 스피커 이름을 확인해 주세요."
 target_ambiguous: "같은 이름의 스피커가 여러 개예요. 스피커 이름을 더 정확히 말해 주세요."

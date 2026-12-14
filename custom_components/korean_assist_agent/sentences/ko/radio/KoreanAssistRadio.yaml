@@ -5,19 +5,28 @@ intents:
     data:
       - sentences:
           - "{radio_target:target}(에|에서|으로|로) {radio_channel:channel}[을|를] [라디오] <play_radio>"
-          # Accept omitted or misheard target particles; related: radio.py and tests/test_radio.py.
-          - "{radio_target:target}[의] {radio_channel:channel}[을|를] [라디오] <play_radio>"
           - "{radio_channel:channel}[을|를] {radio_target:target}(에|에서|으로|로) <play_radio>"
           - "{radio_target:target}(에|에서) {radio_channel:channel}[을|를] [라디오] (듣고 싶어|듣고 싶어요)"
           - "{radio_channel:channel}[을|를] {radio_target:target}(에|에서) (듣고 싶어|듣고 싶어요)"
           - "{radio_channel:channel}[을|를] [라디오] <play_radio>"
+      # Prefer complete channel names before omitted target particles; related: radio.py and tests/test_radio.py.
+      - sentences:
+          - "{radio_target:target}[의] {radio_channel:channel}[을|를] [라디오] <play_radio>"
   KoreanAssistStartRadio:
     data:
       - sentences:
           - "{radio_target:target}(에|에서|으로|로) 라디오[를] <play_radio>"
           - "라디오[를] <play_radio>"
+  # Recognize radio stop requests and optional targets; related: radio.py and tests/test_radio.py.
+  KoreanAssistStopRadio:
+    data:
+      - sentences:
+          - "라디오[를] <stop_radio>"
+          - "{radio_target:target}(에|에서|의) 라디오[를] <stop_radio>"
+          - "{radio_target:target} 라디오[를] <stop_radio>"
 expansion_rules:
   play_radio: "((틀어|켜|재생해|들려)[[ ](줘|줘요|주세요|줄래|줄래요)]|재생|들려주세요)"
+  stop_radio: "((꺼|멈춰|중지해|정지해)[[ ](줘|줘요|주세요|줄래|줄래요)]|중지|정지|그만)"
 lists:
   radio_target:
     wildcard: true
