@@ -32,6 +32,8 @@
 
 아래 도구 제공자를 선택해 로컬 음성 명령을 사용할 수 있습니다.
 
+현재 로컬 Assist 도구로 제공하는 기능은 추후 Home Assistant 공식 인텐트에서 지원하게 되면 이 통합에서 제거될 예정입니다.
+
 로컬 도구의 한국어 응답 문구는 `custom_components/korean_assist_agent/responses/ko/`의 도구별 YAML 파일에서 관리합니다. 중괄호로 표시된 자리표시자는 유지해야 합니다. 파일 변경 후 Home Assistant를 재시작하면 반영됩니다.
 
 > [!IMPORTANT]
