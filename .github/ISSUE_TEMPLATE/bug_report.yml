@@ -1,0 +1,49 @@
+name: 버그 제보
+description: Korean Assist Agent에서 발생한 문제를 알려 주세요.
+body:
+  - type: input
+    id: ha_version
+    attributes:
+      label: "Home Assistant Core 버전"
+      description: "예: 2026.12.0"
+    validations:
+      required: true
+  - type: input
+    id: agent_version
+    attributes:
+      label: "Korean Assist Agent 버전"
+      description: "예: 1.0.0. 설치 전이면 ‘미설치’라고 적어 주세요."
+    validations:
+      required: true
+  - type: input
+    id: assist_tools_version
+    attributes:
+      label: "Assist Tools 버전"
+      description: "연동 관련이라면 설치된 버전을 적어 주세요. 사용하지 않으면 비워 두세요."
+  - type: textarea
+    id: problem
+    attributes:
+      label: "발생한 문제"
+      description: "어떤 요청을 했고 어떤 응답이나 동작이 나왔는지 적어 주세요."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "재현 방법"
+      description: "사용한 음성 또는 텍스트 명령과 재현 순서를 적어 주세요."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "기대한 동작"
+      description: "어떤 응답이나 동작을 기대했는지 적어 주세요."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: "로그 또는 디버그 정보"
+      description: "관련 로그가 있으면 토큰과 개인정보를 가린 뒤 붙여 넣어 주세요."
+      render: text

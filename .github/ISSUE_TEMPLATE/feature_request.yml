@@ -1,0 +1,41 @@
+name: 기능 요청
+description: Korean Assist Agent에 추가하거나 개선할 기능을 제안해 주세요.
+body:
+  - type: input
+    id: ha_version
+    attributes:
+      label: "Home Assistant Core 버전"
+      description: "예: 2026.12.0"
+    validations:
+      required: true
+  - type: input
+    id: agent_version
+    attributes:
+      label: "Korean Assist Agent 버전"
+      description: "예: 1.0.0. 설치 전이면 ‘미설치’라고 적어 주세요."
+    validations:
+      required: true
+  - type: input
+    id: assist_tools_version
+    attributes:
+      label: "Assist Tools 버전"
+      description: "연동 관련이라면 설치된 버전을 적어 주세요. 사용하지 않으면 비워 두세요."
+  - type: textarea
+    id: use_case
+    attributes:
+      label: "사용 상황"
+      description: "어떤 상황에서 이 기능이 필요한지 적어 주세요."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "원하는 기능"
+      description: "원하는 동작을 설명해 주세요. 음성 기능이라면 명령과 기대 응답을 예로 들 수 있어요."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "추가 정보"
+      description: "관련 설정, 사용 중인 우회 방법이나 참고 링크가 있으면 적어 주세요."
