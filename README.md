@@ -14,6 +14,8 @@
 
 ## 설치
 
+Home Assistant Core 2026.11.0 이상이 필요합니다.
+
 ### 마켓 플레이스
 
 HACS에 정식 등록된 후에는 HACS에서 **Korean Assist Agent**를 검색하여 설치할 수 있습니다.

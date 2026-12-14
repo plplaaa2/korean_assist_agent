@@ -5,12 +5,13 @@ intents:
     data:
       - sentences:
           - "{radio_target:target}(에|에서|으로|로) {radio_channel:channel}[을|를] [라디오] <play_radio>"
-          # Accept omitted or misheard target particles; related: radio.py and tests/test_radio.py.
-          - "{radio_target:target}[의] {radio_channel:channel}[을|를] [라디오] <play_radio>"
           - "{radio_channel:channel}[을|를] {radio_target:target}(에|에서|으로|로) <play_radio>"
           - "{radio_target:target}(에|에서) {radio_channel:channel}[을|를] [라디오] (듣고 싶어|듣고 싶어요)"
           - "{radio_channel:channel}[을|를] {radio_target:target}(에|에서) (듣고 싶어|듣고 싶어요)"
           - "{radio_channel:channel}[을|를] [라디오] <play_radio>"
+      # Prefer complete channel names before omitted target particles; related: radio.py and tests/test_radio.py.
+      - sentences:
+          - "{radio_target:target}[의] {radio_channel:channel}[을|를] [라디오] <play_radio>"
   KoreanAssistStartRadio:
     data:
       - sentences:

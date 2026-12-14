@@ -99,7 +99,8 @@ class WeatherTimestampTests(TestCase):
                 self.assertEqual({item.name: item.value for item in match.entities_list}["location"], "부산")
 
         for phrase, location in (("날씨 어때", None), ("부산 날씨 알려줘", "부산"),
-                                 ("지금 밖에 날씨 어때", None)):
+                                 ("지금 밖에 날씨 어때", None), ("지금 날씨 어때", None),
+                                 ("현재 바깥 날씨 어때", None), ("지금 부산 날씨 어때", "부산")):
             with self.subTest(phrase=phrase):
                 match = weather._recognize(phrase)
                 self.assertIsNotNone(match)

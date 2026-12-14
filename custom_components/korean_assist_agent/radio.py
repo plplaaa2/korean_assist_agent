@@ -52,6 +52,12 @@ def _area_players(label, targets, options=None):
     areas = [area for area in targets if area.kind == "area" and
              any("".join(name.casefold().split()) == key for name in area.labels)]
     if not areas:
+        # Preserve an explicitly named device after an exact area prefix.
+        # Related files: local_tools.py, tests/test_radio.py.
+        if any(key.startswith(prefix) and len(key) > len(prefix)
+               for area in targets if area.kind == "area" for name in area.labels
+               if (prefix := "".join(name.casefold().split()))):
+            return None
         options = options or {}
         if not (options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(AREA, SWITCH_DEFAULTS[AREA])):
             return None

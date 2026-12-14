@@ -26,6 +26,8 @@ intents:
           - "[바깥] 날씨[가|는] [<weather_question>]"
           - "(지금|현재) [바깥|밖|밖에] 날씨[가|는] [<weather_question>]"
           - "(지금|현재) [<location>]날씨[가|는] [<weather_question>]"
+      # Prefer explicit time and outdoor phrases over generic locations; related: weather.py and tests/test_weather_history.py.
+      - sentences:
           - "{location} 날씨[가|는] [<weather_question>]"
           - "{location} 날씨 좀 알려[ ]줘"
 expansion_rules:

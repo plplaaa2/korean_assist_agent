@@ -306,3 +306,22 @@ class RadioRoutingTests(IsolatedAsyncioTestCase):
             call.reset_mock()
             await radio.async_radio_response(Hass(), request, ["korea_radio_hacs_1"], lambda: [area, player], {"correction_enabled": True, "area_correction": False, "name_correction": False})
             call.assert_not_awaited()
+
+    # Keep an explicit device name when area correction is enabled.
+    # Related files: radio.py, local_tools.py.
+    async def test_explicit_missing_device_does_not_select_area_player(self):
+        class Hass:
+            async def async_add_executor_job(self, function, *args):
+                return function(*args)
+
+        area = SimpleNamespace(kind="area", identity="room", labels=("작은방",), area_id=None, domains=frozenset())
+        player = SimpleNamespace(kind="name", identity="media_player.speaker", labels=("스피커",), area_id="room", domains=frozenset({"media_player"}))
+        call = AsyncMock(return_value=SimpleNamespace(error=False))
+        options = {"correction_enabled": True, "name_correction": False}
+        with patch.object(radio, "async_call_local_tool", call):
+            for name in ("작은방 TV", "작은방TV", "작은방 2"):
+                with self.subTest(name=name):
+                    await radio.async_radio_response(Hass(), SimpleNamespace(text=f"{name}에서 89.1 틀어줘"), ["korea_radio_hacs_1"], lambda: [area, player], options)
+                    call.assert_not_awaited()
+            await radio.async_radio_response(Hass(), SimpleNamespace(text="작은방에서 89.1 틀어줘"), ["korea_radio_hacs_1"], lambda: [area, player], options)
+            self.assertEqual(call.await_args.args[4]["entity_id"], player.identity)
