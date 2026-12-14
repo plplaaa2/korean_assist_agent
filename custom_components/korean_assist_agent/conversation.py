@@ -81,6 +81,38 @@ _SCHEDULE_QUESTION_MARKER = object()
 _RADIO_QUESTION_MARKER = object()
 _HISTORY_QUESTION_MARKER = object()
 _WEATHER_QUESTION_MARKER = object()
+
+# Build local responses and preserve follow-up state. Related files: weather.py, alarm.py, history.py, radio.py, scheduled_control.py.
+def _local_response(speech, user_input, chat_log, history_debug=None, add_debug=None):
+    markers = (
+        (AlarmQuestion, _ALARM_QUESTION_MARKER),
+        (ScheduleQuestion, _SCHEDULE_QUESTION_MARKER),
+        (RadioQuestion, _RADIO_QUESTION_MARKER),
+        (HistoryQuestion, _HISTORY_QUESTION_MARKER),
+        (WeatherQuestion, _WEATHER_QUESTION_MARKER),
+    )
+    for question_type, marker in markers:
+        if isinstance(speech, question_type):
+            question = speech
+            speech = question.speech
+            if hasattr(chat_log, "async_add_assistant_content_without_tools"):
+                chat_log.async_add_assistant_content_without_tools(
+                    AssistantContent(
+                        agent_id=user_input.agent_id,
+                        content=speech,
+                        native=(marker, monotonic(), (user_input.device_id, user_input.satellite_id), question),
+                    )
+                )
+                response = intent.IntentResponse(language=user_input.language)
+                response.async_set_speech(speech)
+                return conversation.ConversationResult(response, chat_log.conversation_id, continue_conversation=True)
+            break
+    response = intent.IntentResponse(language=user_input.language)
+    response.async_set_speech(speech)
+    if history_debug and add_debug:
+        add_debug(response, {"original_text": user_input.text, "steps": history_debug})
+    return conversation.ConversationResult(response, chat_log.conversation_id)
+
 _SCENE_TEMPLATES = {
     "{name} [장면|모드] [활성화|<turn>] [켜|작동|켜줘|켜줄래]",
     "{area}에서 {name} 장면 켜줘",
@@ -282,28 +314,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 self.hass, user_input, providers, self._correction_targets, self.entry.options,
             )
         if speech is not None:
-            if isinstance(speech, (AlarmQuestion, ScheduleQuestion, RadioQuestion, HistoryQuestion, WeatherQuestion)):
-                if not hasattr(chat_log, "async_add_assistant_content_without_tools"):
-                    speech = speech.speech
-                else:
-                    chat_log.async_add_assistant_content_without_tools(
-                        AssistantContent(
-                            agent_id=user_input.agent_id,
-                            content=speech.speech,
-                            native=(
-                                _ALARM_QUESTION_MARKER if isinstance(speech, AlarmQuestion) else _SCHEDULE_QUESTION_MARKER if isinstance(speech, ScheduleQuestion) else _RADIO_QUESTION_MARKER if isinstance(speech, RadioQuestion) else _HISTORY_QUESTION_MARKER if isinstance(speech, HistoryQuestion) else _WEATHER_QUESTION_MARKER,
-                                monotonic(), (user_input.device_id, user_input.satellite_id), speech,
-                            ),
-                        )
-                    )
-                    response = intent.IntentResponse(language=user_input.language)
-                    response.async_set_speech(speech.speech)
-                    return conversation.ConversationResult(response, chat_log.conversation_id, continue_conversation=True)
-            response = intent.IntentResponse(language=user_input.language)
-            response.async_set_speech(speech)
-            if history_debug:
-                self._add_correction_debug(response, {"original_text": user_input.text, "steps": history_debug})
-            return conversation.ConversationResult(response, chat_log.conversation_id)
+            return _local_response(speech, user_input, chat_log, history_debug, self._add_correction_debug)
         converse = partial(
             conversation.async_converse,
             self.hass,
@@ -412,9 +423,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             steps.append({"stage": "llm_to_local_fallback", "reason": reason})
             speech = await async_weather_response(self.hass, user_input, providers, options.get("default_weather_provider"))
             if speech is not None:
-                response = intent.IntentResponse(language=user_input.language)
-                response.async_set_speech(speech)
-                return conversation.ConversationResult(response, chat_log.conversation_id)
+                return _local_response(speech, user_input, chat_log)
             result = await traced_converse(text=user_input.text)
             self._add_correction_debug(
                 result.response, {"llm_first": WEATHER_QUERY, "llm_to_local_fallback": reason}

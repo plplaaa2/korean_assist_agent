@@ -194,6 +194,67 @@ class CorrectionTests(IsolatedAsyncioTestCase):
         self.local.async_debug_recognize = AsyncMock(side_effect=lambda message: previews.get(message.text))
         return await self.agent._async_check_correction(_ConversationInput(original), self.local)
 
+    # Exercise weather fallback and follow-up through the conversation agent.
+    # Related files: conversation.py, weather.py.
+    async def test_llm_weather_failure_preserves_question_and_followup(self):
+        self.agent.entry.options = {"llm_first": True, "llm_first_queries": ["weather"], "fallback_agent": "conversation.llm"}
+        for candidates in ((), ("assist_weather_a", "assist_weather_b")):
+            for failure in (TimeoutError(), RuntimeError()):
+                with self.subTest(candidates=candidates, failure=type(failure).__name__):
+                    question = agent_module.WeatherQuestion("지역을 알려 주세요", False, candidates)
+                    weather_call = AsyncMock(side_effect=[question, "내일 부산 날씨입니다"])
+                    converse = AsyncMock(side_effect=failure)
+                    log = SimpleNamespace(conversation_id="test", content=[], turn_start=0)
+                    log.async_add_assistant_content_without_tools = log.content.append
+                    with patch.object(agent_module, "async_weather_response", weather_call), patch.object(agent_module, "async_fallback_agents", return_value={"conversation.llm"}), patch.object(agent_module.conversation, "async_converse", converse):
+                        result = await self.agent._async_handle_message(_ConversationInput("내일 부산 날씨 어때"), log)
+                        self.assertTrue(result.continue_conversation)
+                        self.assertEqual(result.response.speech["plain"]["speech"], question.speech)
+                        self.assertIs(log.content[-1].native[3], question)
+                        log.turn_start = len(log.content)
+                        followup = await self.agent._async_handle_message(_ConversationInput("부산"), log)
+                        self.assertFalse(followup.continue_conversation)
+                        self.assertEqual(followup.response.speech["plain"]["speech"], "내일 부산 날씨입니다")
+                        self.assertIs(weather_call.await_args.args[-1], question)
+
+    # Keep all supported question types and logs without assistant storage compatible.
+    # Related files: conversation.py, alarm.py, scheduled_control.py, radio.py, history.py, weather.py.
+    def test_local_question_response_types(self):
+        questions = (
+            agent_module.AlarmQuestion("질문", "alarm", {}, "time"),
+            agent_module.ScheduleQuestion("질문", None, "target"),
+            agent_module.RadioQuestion("질문"),
+            agent_module.HistoryQuestion("질문", "history", {}, "text"),
+            agent_module.WeatherQuestion("질문", True),
+        )
+        for question in questions:
+            with self.subTest(question=type(question).__name__):
+                log = SimpleNamespace(conversation_id="test", async_add_assistant_content_without_tools=Mock())
+                result = agent_module._local_response(question, _ConversationInput("test"), log)
+                self.assertTrue(result.continue_conversation)
+                self.assertEqual(result.response.speech["plain"]["speech"], "질문")
+                self.assertIs(log.async_add_assistant_content_without_tools.call_args.args[0].native[3], question)
+                result = agent_module._local_response(question, _ConversationInput("test"), SimpleNamespace(conversation_id="test"))
+                self.assertFalse(result.continue_conversation)
+                self.assertEqual(result.response.speech["plain"]["speech"], "질문")
+
+    # Verify successful LLM replies and local fallback values take their original routes.
+    # Related files: conversation.py, weather.py.
+    async def test_llm_weather_success_and_fallback_values(self):
+        self.agent.entry.options = {"llm_first": True, "llm_first_queries": ["weather"], "fallback_agent": "conversation.llm"}
+        for llm_success, local_value in ((True, None), (False, "로컬 날씨"), (False, None)):
+            with self.subTest(llm_success=llm_success, local_value=local_value):
+                response = intent.IntentResponse(language="ko")
+                response.async_set_speech("에이전트 응답")
+                agent_result = agent_module.conversation.ConversationResult(response, "test")
+                converse = AsyncMock(return_value=agent_result) if llm_success else AsyncMock(side_effect=[TimeoutError(), agent_result])
+                weather_call = AsyncMock(return_value=local_value)
+                with patch.object(agent_module, "async_weather_response", weather_call), patch.object(agent_module, "async_fallback_agents", return_value={"conversation.llm"}), patch.object(agent_module.conversation, "async_converse", converse):
+                    result = await self.agent._async_handle_message(_ConversationInput("내일 날씨 어때"), SimpleNamespace(conversation_id="test"))
+                self.assertEqual(result.response.speech["plain"]["speech"], "로컬 날씨" if local_value else "에이전트 응답")
+                self.assertEqual(weather_call.await_count, 0 if llm_success else 1)
+                self.assertEqual(converse.await_count, 2 if not llm_success and local_value is None else 1)
+
     async def test_timer_corrections_dispatch_verified_intent_first(self):
         hit = Mock(response_type=intent.IntentResponseType.ACTION_DONE, error_code=None, success_results=[], speech={})
         hit.as_dict.return_value = {"response_type": "action_done", "data": {}}

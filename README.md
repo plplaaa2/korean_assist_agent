@@ -1,7 +1,7 @@
 # Korean Assist Agent for Home Assistant
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/integration)
-![version](https://img.shields.io/badge/version-v1.0.2-blue.svg?style=for-the-badge)
+![version](https://img.shields.io/badge/version-v1.0.3-blue.svg?style=for-the-badge)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Me-F16061?style=for-the-badge&logo=ko-fi)](https://ko-fi.com/plplaaa2)
 
 **Korean Assist Agent**는 한국어 음성 명령을 자동 교정하여 Home Assistant Local Assist Agent에 전달하고 기본 대화에서 지원 안 되는 기능을 추가한 대화 에이전트입니다.
@@ -15,6 +15,10 @@
 ## 설치
 
 ### 마켓 플레이스
+
+HACS에 정식 등록된 후에는 HACS에서 **Korean Assist Agent**를 검색하여 설치할 수 있습니다.
+
+정식 등록 전에는 아래 링크를 사용해 사용자 지정 저장소로 추가합니다.
 
 [![마켓 플레이스에서 저장소 열기](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=plplaaa2&repository=korean_assist_agent&category=integration)
 
