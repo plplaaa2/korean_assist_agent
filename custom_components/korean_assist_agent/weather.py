@@ -113,7 +113,7 @@ def _naver_tomorrow_speech(data, valid):
 
 # Join current weather and validated air-quality grades from Naver.
 # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
-def _naver_today_speech(data, valid):
+def _naver_today_speech(data, valid, observed_rain=False):
     parts = []
     location = data.get("location")
     current = data.get("current") or {}
@@ -183,20 +183,18 @@ def _naver_today_speech(data, valid):
             air_parts.append(response("weather", template, value=display.get(grade, grade)))
     if air_parts:
         parts.append(response("weather", "naver_air_summary", values=", ".join(air_parts)))
-    if dust in bad or fine in bad:
-        parts.append(response("weather", "naver_mask_advice"))
+    warning = None
     if ozone in bad and uv in uv_bad:
-        parts.append(response("weather", "naver_ozone_uv_advice"))
+        warning = "naver_ozone_uv_advice"
     elif ozone in bad:
-        parts.append(response("weather", "naver_ozone_advice"))
+        warning = "naver_ozone_advice"
     elif uv in uv_bad:
-        parts.append(response("weather", "naver_uv_advice"))
+        warning = "naver_uv_advice"
     if not parts:
         return response("weather", "naver_missing", day="오늘")
-    # Add clothing guidance from the current temperature and a confirmed rain start.
+    # Combine clothing, mask, and umbrella guidance in one outdoor sentence.
     # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
-    if has_rain_today:
-        parts.append(response("weather", "naver_umbrella_advice"))
+    actions = []
     try:
         temperature = Decimal(str(current.get("temperature")))
         if temperature.is_finite():
@@ -210,9 +208,19 @@ def _naver_today_speech(data, valid):
                 key = "naver_clothing_light"
             else:
                 key = "naver_clothing_cool"
-            parts.append(response("weather", key))
+            actions.append(key)
     except (InvalidOperation, ValueError):
         pass
+    if dust in bad or fine in bad:
+        actions.append("naver_outdoor_mask")
+    if has_rain_today or observed_rain:
+        actions.append("naver_outdoor_umbrella")
+    if actions:
+        phrases = [response("weather", f"{action}_join") for action in actions[:-1]]
+        phrases.append(response("weather", f"{actions[-1]}_end"))
+        parts.append(response("weather", "naver_outdoor_summary", actions=" ".join(phrases)))
+    if warning:
+        parts.append(response("weather", warning))
     if valid(location) and not (valid(condition) or (join and end)):
         parts.insert(0, response("weather", "naver_current_location", location=location))
     return " ".join(parts)
@@ -220,10 +228,10 @@ def _naver_today_speech(data, valid):
 
 # Keep today and tomorrow information in separate responses.
 # Related files: responses/ko/weather.yaml, tests/test_weather_history.py.
-def _naver_speech(data, today):
+def _naver_speech(data, today, observed_rain=False):
     def valid(value):
         return value is not None and str(value).strip() not in ("", "-", "데이터 없음", "점검중")
-    return _naver_today_speech(data, valid) if today else _naver_tomorrow_speech(data, valid)
+    return _naver_today_speech(data, valid, observed_rain) if today else _naver_tomorrow_speech(data, valid)
 
 
 # Convert supported Assist Weather units before reusing current-weather speech.
@@ -261,10 +269,8 @@ def _assist_today_speech(data):
     forecast = next((item for item in data.get("forecast_daily", []) if _forecast_date(item.get("datetime")) == today), {})
     converted["today_min_temp"] = celsius(forecast.get("templow"))
     converted["today_max_temp"] = celsius(forecast.get("temperature"))
-    result = _naver_speech({"location": data.get("location"), "current": converted}, True)
-    if current.get("condition") in _RAIN:
-        result += " " + response("weather", "naver_umbrella_advice")
-    return result
+    return _naver_speech({"location": data.get("location"), "current": converted}, True,
+                         observed_rain=current.get("condition") in _RAIN)
 
 
 # Match provider labels and entity aliases before invoking the weather tool.
