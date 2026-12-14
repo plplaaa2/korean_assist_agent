@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 from hassil import Intents, recognize
+from homeassistant.helpers import device_registry
 
 from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
 from .correction import area_candidate
@@ -73,6 +74,39 @@ def _area_players(label, targets, options=None):
             "media_player" in item.domains and item.area_id == areas[0].identity]
 
 
+# Resolve one exposed player before stopping playback using the caller's context.
+# Related files: conversation.py, responses/ko/radio.yaml, tests/test_radio.py.
+async def _stop_radio(hass, request, targets, options, target=None, question=None):
+    snapshot = targets()
+    if target:
+        exact = matching_local_targets(target, snapshot, _MEDIA_PLAYERS)
+        area = _area_players(target, snapshot, options if not exact else {MASTER: False})
+        candidates = (list({item.identity: item for item in (*area, *exact)}.values())
+                      if area is not None else corrected_local_targets(target, snapshot, _MEDIA_PLAYERS, options))
+    else:
+        device_id = getattr(request, "device_id", None)
+        registry = device_registry.async_get(hass) if device_id else None
+        device = registry.async_get(device_id) if registry else None
+        area_id = device_registry.async_get_effective_area_id(hass, device) if device else None
+        candidates = [item for item in snapshot if item.kind == "name" and
+                      "media_player" in item.domains and area_id and item.area_id == area_id]
+    if question is not None and question.candidates:
+        candidates = [item for item in candidates if item.identity in question.candidates]
+    if len(candidates) != 1:
+        if question is not None and question.failures:
+            return response("radio", "conversation_failed")
+        choices = question.candidates if question and question.candidates else tuple(item.identity for item in candidates) if len(candidates) > 1 else ()
+        return RadioQuestion(response("radio", "stop_ambiguous" if len(candidates) > 1 else "stop_ask_target"),
+                             field="stop_target", failures=1 if question else 0, candidates=choices)
+    try:
+        await hass.services.async_call("media_player", "media_stop", {"entity_id": candidates[0].identity},
+                                       blocking=True, context=request.context)
+        return response("radio", "stopped", name=candidates[0].labels[0])
+    except Exception as error:
+        _LOGGER.warning("Local radio stop failed (%s)", type(error).__name__)
+        return response("radio", "stop_failed")
+
+
 # Require one provider and one exposed target before playback.
 # Related files: local_tools.py, conversation.py, responses/ko/radio.yaml.
 async def async_radio_response(hass, request, providers, targets, options, question=None):
@@ -93,6 +127,8 @@ async def async_radio_response(hass, request, providers, targets, options, quest
                 return RadioQuestion(response("radio", "retry_channel"), target=target)
             return None
         slots = {entity.name: entity.value for entity in match.entities_list}
+        if match.intent.name == "KoreanAssistStopRadio":
+            return await _stop_radio(hass, request, targets, options, slots.get("target"))
         channel = slots.get("channel")
         channel_name = next((entity.text for entity in match.entities_list if entity.name == "channel"), None)
         target = slots.get("target")
@@ -107,6 +143,8 @@ async def async_radio_response(hass, request, providers, targets, options, quest
             return await async_radio_response(hass, request, providers, targets, options)
         if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
             return None
+        if question.field == "stop_target":
+            return await _stop_radio(hass, request, targets, options, text, question)
         channel, channel_name, target = question.channel, question.channel_name, question.target
         if question.field == "channel":
             match = await hass.async_add_executor_job(_recognize_radio, f"{text} 틀어줘")
