@@ -36,6 +36,7 @@ from .correction import (
 )
 from .fallback import async_fallback_agents, is_weather_query
 from .history import HistoryQuestion, async_history_response
+from .google_tv import async_google_tv_response
 from .radio import RadioQuestion, async_radio_response
 from .scheduled_control import ScheduleQuestion, async_scheduled_control_response
 from .weather import WeatherQuestion, async_matches_weather, async_weather_response
@@ -46,6 +47,7 @@ from .settings import (
     AREA_THRESHOLD,
     DEBUG,
     FALLBACK_AGENT,
+    GOOGLE_TV_PROVIDER,
     HISTORY_PROVIDER,
     LLM_FIRST,
     LOCAL_TOOL_PROVIDERS,
@@ -308,6 +310,9 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             speech = await async_history_response(
                 self.hass, user_input, self._correction_targets, self.entry.options, history_debug,
             )
+        # Route explicit Google TV requests to the selected integration. Related file: google_tv.py.
+        if speech is None and GOOGLE_TV_PROVIDER in providers:
+            speech = await async_google_tv_response(self.hass, user_input)
         # Route radio playback through the selected provider. Related file: radio.py.
         if speech is None and any(isinstance(item, str) and item.startswith("korea_radio_hacs_") for item in providers):
             speech = await async_radio_response(

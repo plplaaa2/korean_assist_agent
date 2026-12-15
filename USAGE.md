@@ -41,6 +41,7 @@
 >
 > - **Assist Weather, History, Alarm, Climate, Scheduled Control:** [Assist Tools 통합](https://github.com/plplaaa2/ha_assist_tools)을 설치하고 사용할 기능을 설정합니다.
 > - **Korea Radio:** [Korea Radio 통합](https://github.com/plplaaa2/korea_radio_hacs)과 [Korea Radio 애드온](https://github.com/plplaaa2/korea_radio_addon) 또는 호환 API 서버를 설치하고 연결합니다. Korea Radio 통합은 Home Assistant 2026.10.0 이상이 필요합니다.
+> - **Assist Google TV:** [Assist Google TV](https://github.com/plplaaa2/assist_google_tv)를 설치하고 TV를 설정합니다. 로컬 도구에서는 제공자 하나로 표시됩니다.
 >
 > 설치 후 **설정 → 기기 및 서비스 → Korean Assist Agent → 구성 → 로컬 Assist 도구**에서 사용할 제공자를 선택합니다. 라디오 스피커와 제어·조회할 기기는 Assist에 노출하세요.
 
@@ -52,6 +53,7 @@
 | **Assist Climate** | Assist에 노출된 에어컨의 냉방·난방·제습·송풍 모드를 변경하거나 지원 여부를 확인합니다. | “거실 에어컨 냉방”, “거실 에어컨 제습 모드 있어?” |
 | **Assist Scheduled Control** | 기기 한 대의 전원이나 커버 동작을 일회성으로 예약하고, 대기 중인 예약을 조회·변경·취소합니다. | “10분 뒤에 거실 조명 꺼줘”, “기기 예약 뭐 있어?” |
 | **Korea Radio** | Korea Radio 통합과 애드온 또는 호환 서버를 설치하고 제공자 하나를 선택합니다. 재생할 미디어 플레이어를 Assist에 노출하고 채널과 플레이어 이름을 함께 말합니다. | “거실 스피커에서 KBS 쿨FM 틀어줘” |
+| **Assist Google TV** | TV 엔티티를 Assist에 노출합니다. 초기 지원은 설정된 TV의 홈 이동이며, 대기와 완전 종료는 ADB 연결이 필요합니다. 재생 및 앱 명령은 아직 로컬에서 지원하지 않습니다. | “구글 TV 홈으로 가줘”, “TV 꺼줘”, “TV 완전히 꺼줘” |
 
 #### 날씨와 이력 조회
 
