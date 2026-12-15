@@ -3,7 +3,7 @@
 import logging
 import re
 
-from .local_tools import async_call_local_tool
+from .local_tools import async_call_local_tool, matching_local_targets
 
 _LOGGER = logging.getLogger(__name__)
 _PREFIX = r"(?:구글\s*)?(?:티비|tv)"
@@ -29,12 +29,12 @@ def recognize_google_tv(text):
     return None
 
 
-# Parse explicit provider and action names without guessing titles or TV targets.
+# Parse explicit provider and action names and preserve any requested target.
 # Related files: conversation.py, tests/test_google_tv.py.
 def recognize_extended(text):
     text = text.strip().rstrip(".!?")
     play = re.fullmatch(
-        rf"(?P<service>유튜브|youtube|넷플릭스|netflix)(?:에서|로)\s+(?P<title>.+?)\s*(?:틀어|재생해|재생|보여){_ENDING}",
+        rf"(?:(?P<target>.+?)에서\s+)?(?P<service>유튜브|youtube|넷플릭스|netflix)(?:에서|로)\s+(?P<title>.+?)\s*(?:틀어|재생해|재생|보여){_ENDING}",
         text, re.I,
     )
     if play:
@@ -54,7 +54,7 @@ def recognize_extended(text):
                 arguments = {"query": episode.group(1), "episode": int(episode.group(3))}
                 if episode.group(2):
                     arguments["season"] = int(episode.group(2))
-        return provider, tool, arguments, "playback_requested"
+        return provider, tool, arguments, "playback_requested", play.group("target")
     app = re.fullmatch(
         rf"{_PREFIX}\s*(?:에서\s*)?(?P<app>.+?)\s*(?:앱을?|앱)?\s*(?P<action>열어|실행해|실행|종료해|종료){_ENDING}",
         text, re.I,
@@ -63,7 +63,7 @@ def recognize_extended(text):
         name = app.group("app").strip()
         name = {"유튜브": "YouTube", "넷플릭스": "Netflix"}.get(name.casefold(), name)
         stop = app.group("action").startswith("종료")
-        return "assist_google_tv_apps", "assist_google_tv__stop_app" if stop else "assist_google_tv__open_app", {"app_name": name}, "app_stop_requested" if stop else "app_launch_requested"
+        return "assist_google_tv_apps", "assist_google_tv__stop_app" if stop else "assist_google_tv__open_app", {"app_name": name}, "app_stop_requested" if stop else "app_launch_requested", None
     source = re.fullmatch(
         rf"{_PREFIX}\s*(?:입력을?\s*)?(?P<input>HDMI\s*[1-9][0-9]*|AV|TV|생방송)(?:으로|로)\s*(?:바꿔|전환해|전환){_ENDING}",
         text, re.I,
@@ -71,15 +71,16 @@ def recognize_extended(text):
     if source:
         value = source.group("input")
         value = "live_tv" if value == "생방송" else re.sub(r"\s+", " ", value.upper()).strip()
-        return "assist_google_tv_apps", "assist_google_tv__select_input", {"input": value}, "input_selected"
+        return "assist_google_tv_apps", "assist_google_tv__select_input", {"input": value}, "input_selected", None
     return None
 
 
 # Find a single exposed and authorized compatible target for playback.
 # Related files: local_tools.py, assist_google_tv/llm.py, tests/test_google_tv.py.
-async def _playback_targets(hass, request, provider):
+async def _playback_targets(hass, request, provider, target_label, targets):
     from homeassistant.auth.permissions.const import POLICY_CONTROL
     from homeassistant.components.homeassistant import exposed_entities
+    from homeassistant.helpers import entity_registry
     from custom_components.assist_google_tv.const import PLAYBACK_MODE_APP_LINKS, PLAYBACK_MODE_CAST_FALLBACK
     from custom_components.assist_google_tv.services import is_app_link_player, is_cast_player, playback_mode
 
@@ -100,11 +101,23 @@ async def _playback_targets(hass, request, provider):
     domain = "remote." if app_link else "media_player."
     predicate = is_app_link_player if app_link else is_cast_player
     players = [state.entity_id for state in states if state.entity_id.startswith(domain) and allowed(state, predicate)]
+    if target_label:
+        matching = matching_local_targets(target_label, targets(), frozenset({domain[:-1]}))
+        identities = {target.identity for target in matching}
+        players = [entity_id for entity_id in players if entity_id in identities]
     if len(players) != 1:
         return None
     arguments = {"entity_id": players[0]}
     if provider == "assist_google_tv" and app_link:
-        cast = [state.entity_id for state in states if state.entity_id.startswith("media_player.") and allowed(state, is_cast_player)]
+        registry = entity_registry.async_get(hass)
+        selected = registry.async_get(players[0])
+        device_id = selected.device_id if selected else None
+        if not device_id:
+            return None
+        cast = [state.entity_id for state in states if state.entity_id.startswith("media_player.")
+                and allowed(state, is_cast_player)
+                and (entry := registry.async_get(state.entity_id)) is not None
+                and entry.device_id == device_id]
         if len(cast) != 1:
             return None
         arguments["cast_entity_id"] = cast[0]
@@ -113,7 +126,7 @@ async def _playback_targets(hass, request, provider):
 
 # Invoke the registered provider with the original request context.
 # Related files: local_tools.py, tests/test_google_tv.py.
-async def async_google_tv_response(hass, request):
+async def async_google_tv_response(hass, request, targets):
     """Return None for other commands and avoid exposing provider errors."""
     command = recognize_google_tv(request.text)
     extended = recognize_extended(request.text) if command is None else None
@@ -121,12 +134,12 @@ async def async_google_tv_response(hass, request):
         return None
     try:
         if extended:
-            provider, tool, arguments, expected_status = extended
+            provider, tool, arguments, expected_status, target_label = extended
             if provider in ("assist_google_tv", "assist_google_tv_netflix"):
-                targets = await _playback_targets(hass, request, provider)
-                if targets is None:
-                    return "사용할 TV를 하나로 확인하지 못했어요. Assist 노출과 Google TV 설정을 확인해 주세요."
-                arguments.update(targets)
+                playback_targets = await _playback_targets(hass, request, provider, target_label, targets)
+                if playback_targets is None:
+                    return "사용할 TV를 하나로 확인하지 못했어요. TV 이름, Assist 노출과 Google TV 설정을 확인해 주세요."
+                arguments.update(playback_targets)
             speech = "Google TV에 요청했어요."
         else:
             tool, speech = command

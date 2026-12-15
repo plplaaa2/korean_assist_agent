@@ -312,7 +312,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             )
         # Route explicit Google TV requests to the selected integration. Related file: google_tv.py.
         if speech is None and GOOGLE_TV_PROVIDER in providers:
-            speech = await async_google_tv_response(self.hass, user_input)
+            speech = await async_google_tv_response(self.hass, user_input, self._correction_targets)
         # Route radio playback through the selected provider. Related file: radio.py.
         if speech is None and any(isinstance(item, str) and item.startswith("korea_radio_hacs_") for item in providers):
             speech = await async_radio_response(
