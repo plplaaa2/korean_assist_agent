@@ -9,8 +9,10 @@ from pathlib import Path
 import yaml
 from hassil import Intents, recognize
 
-from .local_tools import async_call_local_tool, matching_local_targets
+from .correction import area_candidate, normalize_request_ending
+from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
 from .responses import load_responses, response
+from .settings import AREA, AREA_THRESHOLD, MASTER, SPACING, SWITCH_DEFAULTS, similarity_score
 
 _LOGGER = logging.getLogger(__name__)
 _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "google_tv" / "KoreanAssistGoogleTV.yaml"
@@ -94,10 +96,40 @@ def recognize_extended(text):
     return None
 
 
+# Resolve correction only within currently eligible targets, preserving exact out-of-scope matches.
+# Related files: local_tools.py, correction.py, tests/test_google_tv.py.
+def _matching_eligible(label, snapshot, domains, allowed, options):
+    exact = matching_local_targets(label, snapshot, domains)
+    if exact:
+        return [target for target in exact if target.identity in allowed]
+    scoped = [target for target in snapshot if target.kind == "area" or target.identity in allowed]
+    areas = [target for target in scoped if target.kind == "area"]
+    spoken = "".join(label.casefold().split())
+    matching_areas = [area for area in areas if any("".join(name.casefold().split()) == spoken for name in area.labels)]
+    # Fuzzy area-only matching must not discard an explicitly spoken device name.
+    # Related files: local_tools.py, radio.py, tests/test_google_tv.py.
+    area_only = len(label.split()) == 1 and any(
+        abs(len(spoken) - len("".join(name.casefold().split()))) <= 1
+        for area in areas for name in area.labels
+    )
+    if not matching_areas and area_only and options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(AREA, SWITCH_DEFAULTS[AREA]):
+        correction, area = area_candidate(label, label, areas, similarity_score(options, AREA_THRESHOLD))
+        if correction.details.get("reason") == "ambiguous_target":
+            return []
+        if area:
+            matching_areas = [area]
+    if matching_areas:
+        if len(matching_areas) != 1:
+            return []
+        return [target for target in scoped if target.kind == "name" and target.area_id == matching_areas[0].identity
+                and domains.intersection(target.domains)]
+    return corrected_local_targets(label, scoped, domains, options)
+
+
 # Find a single exposed and authorized compatible target for playback.
 # Related files: local_tools.py, assist_google_tv/llm.py, tests/test_google_tv.py.
 async def _playback_targets(hass, request, provider, target_label, targets, *,
-                            cast_label=None, selected_player=None, candidates=()):
+                            cast_label=None, selected_player=None, candidates=(), options=None):
     from homeassistant.auth.permissions.const import POLICY_CONTROL
     from homeassistant.components.homeassistant import exposed_entities
     from homeassistant.helpers import entity_registry
@@ -124,8 +156,10 @@ async def _playback_targets(hass, request, provider, target_label, targets, *,
     players = [state.entity_id for state in states if state.entity_id.startswith(domain) and allowed(state, predicate)]
     if selected_player:
         players = [entity_id for entity_id in players if entity_id == selected_player]
+    if candidates and not cast_label:
+        players = [entity_id for entity_id in players if entity_id in candidates]
     if target_label:
-        matching = matching_local_targets(target_label, targets(), frozenset({domain[:-1]}))
+        matching = _matching_eligible(target_label, targets(), frozenset({domain[:-1]}), set(players), options or {})
         identities = {target.identity for target in matching}
         players = [entity_id for entity_id in players if entity_id in identities]
     elif not selected_player:
@@ -138,8 +172,6 @@ async def _playback_targets(hass, request, provider, target_label, targets, *,
                        and entry.device_id == configured_entry.device_id]
             if len(related) == 1:
                 players = related
-    if candidates and not cast_label:
-        players = [entity_id for entity_id in players if entity_id in candidates]
     if len(players) > 1:
         return ("target", tuple(players), None)
     if not players:
@@ -151,7 +183,7 @@ async def _playback_targets(hass, request, provider, target_label, targets, *,
         available_cast = [state.entity_id for state in states if state.entity_id.startswith("media_player.")
                           and allowed(state, is_cast_player)]
         if cast_label:
-            matching = matching_local_targets(cast_label, targets(), frozenset({"media_player"}))
+            matching = _matching_eligible(cast_label, targets(), frozenset({"media_player"}), set(available_cast) & set(candidates), options or {})
             identities = {target.identity for target in matching}
             cast = [entity_id for entity_id in available_cast if entity_id in identities and entity_id in candidates]
         else:
@@ -167,14 +199,22 @@ async def _playback_targets(hass, request, provider, target_label, targets, *,
 
 # Invoke the registered provider with the original request context.
 # Related files: local_tools.py, tests/test_google_tv.py.
-async def async_google_tv_response(hass, request, targets, question=None):
+async def async_google_tv_response(hass, request, targets, question=None, *, options=None):
     """Return None for other commands and avoid exposing provider errors."""
     await hass.async_add_executor_job(load_responses)
     text = request.text.strip()
+    options = options or {}
     if question and text in ("취소", "그만", "아니", "됐어", "그만해"):
         return response("google_tv", "cancelled")
     command = await hass.async_add_executor_job(recognize_google_tv, text)
     extended = await hass.async_add_executor_job(recognize_extended, text) if command is None else None
+    # Retry only request-ending normalization; it leaves the action and all preceding slots intact.
+    # Related files: correction.py, sentences/ko/google_tv/, tests/test_google_tv.py.
+    if not command and not extended and options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(SPACING, SWITCH_DEFAULTS[SPACING]):
+        normalized = normalize_request_ending(text)
+        if normalized != text:
+            command = await hass.async_add_executor_job(recognize_google_tv, normalized)
+            extended = await hass.async_add_executor_job(recognize_extended, normalized) if command is None else None
     continuing = bool(question and not command and not extended)
     if continuing:
         if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
@@ -193,6 +233,7 @@ async def async_google_tv_response(hass, request, targets, question=None):
                     cast_label=text if pending and pending.field == "cast" else None,
                     selected_player=pending.selected_player if pending else None,
                     candidates=pending.candidates if pending else (),
+                    options=options,
                 )
                 if not isinstance(playback_targets, dict):
                     field, possible, selected = playback_targets

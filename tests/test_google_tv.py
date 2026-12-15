@@ -11,13 +11,33 @@ from unittest.mock import AsyncMock, patch
 # Load the router with a fake tool boundary. Related file: google_tv.py.
 package = types.ModuleType("google_tv_test_package")
 package.__path__ = []
-local_tools = types.ModuleType("google_tv_test_package.local_tools")
-local_tools.async_call_local_tool = AsyncMock()
-local_tools.matching_local_targets = lambda label, targets, domains: [
-    target for target in targets if label in target.labels and target.domains.intersection(domains)
-]
 sys.modules[package.__name__] = package
-sys.modules[local_tools.__name__] = local_tools
+for module_name in ("settings", "correction"):
+    module_spec = importlib.util.spec_from_file_location(
+        f"{package.__name__}.{module_name}",
+        Path(__file__).parents[1] / f"custom_components/korean_assist_agent/{module_name}.py",
+    )
+    module = importlib.util.module_from_spec(module_spec)
+    sys.modules[module_spec.name] = module
+    module_spec.loader.exec_module(module)
+correction = sys.modules[f"{package.__name__}.correction"]
+settings = sys.modules[f"{package.__name__}.settings"]
+stubs = {name: types.ModuleType(name) for name in (
+    "homeassistant", "homeassistant.components", "homeassistant.components.conversation",
+    "homeassistant.core", "homeassistant.exceptions", "homeassistant.helpers",
+)}
+stubs["homeassistant.components.conversation"].ConversationInput = object
+stubs["homeassistant.core"].HomeAssistant = object
+stubs["homeassistant.exceptions"].HomeAssistantError = Exception
+stubs["homeassistant.helpers"].llm = types.SimpleNamespace(ToolResult=object)
+local_spec = importlib.util.spec_from_file_location(
+    f"{package.__name__}.local_tools",
+    Path(__file__).parents[1] / "custom_components/korean_assist_agent/local_tools.py",
+)
+local_tools = importlib.util.module_from_spec(local_spec)
+sys.modules[local_spec.name] = local_tools
+with patch.dict(sys.modules, stubs):
+    local_spec.loader.exec_module(local_tools)
 response_spec = importlib.util.spec_from_file_location(
     "google_tv_test_package.responses",
     Path(__file__).parents[1] / "custom_components/korean_assist_agent/responses.py",
@@ -42,6 +62,42 @@ hass = types.SimpleNamespace(async_add_executor_job=_executor)
 
 
 class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
+    def test_target_correction_respects_settings_scope_and_ambiguity(self):
+        area = correction.Target("area", "living", ("거실",))
+        tv = correction.Target("name", "remote.tv", ("텔레비전",), frozenset({"remote"}), area_id="living")
+        other = correction.Target("name", "remote.other", ("다른 TV",), frozenset({"remote"}), area_id="living")
+        snapshot = [area, tv, other]
+        enabled = {settings.MASTER: True, settings.NAME: True, settings.AREA: True,
+                   settings.NAME_THRESHOLD: 70, settings.AREA_THRESHOLD: 70}
+        resolve = lambda label, allowed, opts: router._matching_eligible(label, snapshot, frozenset({"remote"}), allowed, opts)
+        self.assertEqual(resolve("텔레비젼", {"remote.tv"}, enabled), [tv])
+        self.assertEqual(resolve("거살 텔레비전", {"remote.tv"}, enabled), [tv])
+        self.assertEqual(resolve("거살", {"remote.tv"}, enabled), [tv])
+        self.assertEqual(resolve("거살", {"remote.tv"}, {**enabled, settings.AREA: False}), [])
+        self.assertEqual(len(resolve("거실", {"remote.tv", "remote.other"}, enabled)), 2)
+        self.assertEqual(resolve("텔레비젼", {"remote.tv"}, {**enabled, settings.NAME: False}), [])
+        self.assertEqual(resolve("거살 텔레비전", {"remote.tv"}, {**enabled, settings.AREA: False}), [])
+        self.assertEqual(resolve("텔레비젼", {"remote.tv"}, {**enabled, settings.MASTER: False}), [])
+        self.assertEqual(resolve("다른 TV", {"remote.tv"}, enabled), [])
+        self.assertEqual(resolve("거실 아무것도", {"remote.tv"}, {**enabled, settings.AREA_THRESHOLD: 50}), [])
+        duplicate = correction.Target("name", "remote.duplicate", ("텔레비전",), frozenset({"remote"}), area_id="living")
+        self.assertEqual(len(router._matching_eligible("텔레비젼", [area, tv, duplicate], frozenset({"remote"}),
+                                                     {"remote.tv", "remote.duplicate"}, enabled)), 0)
+
+    async def test_action_correction_preserves_title_and_obeys_switch(self):
+        original = router._playback_targets
+        self.addCleanup(setattr, router, "_playback_targets", original)
+        router._playback_targets = AsyncMock(return_value={"entity_id": "remote.tv"})
+        call = AsyncMock(return_value={"status": "playback_requested"})
+        router.async_call_local_tool = call
+        request = types.SimpleNamespace(text="넷플릭스에서 장송의 프리렌 재생해줄래")
+        self.assertIsNone(await router.async_google_tv_response(hass, request, list, options={settings.MASTER: False}))
+        self.assertIsNone(await router.async_google_tv_response(hass, request, list, options={settings.MASTER: True, settings.SPACING: False}))
+        call.assert_not_awaited()
+        result = await router.async_google_tv_response(hass, request, list, options={settings.MASTER: True, settings.SPACING: True})
+        self.assertIn("요청", result)
+        self.assertEqual(call.await_args.args[3:], ("assist_google_tv__netflix_play", {"query": "장송의 프리렌", "entity_id": "remote.tv"}))
+
     def test_recognizes_only_explicit_commands(self):
         self.assertEqual(router.recognize_google_tv("구글 TV 홈으로 가줘")[0], "assist_google_tv__go_home")
         self.assertEqual(router.recognize_google_tv("TV 꺼줘")[0], "assist_google_tv__turn_off_tv")
@@ -189,14 +245,21 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules, modules):
             self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", None, list),
                              {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
-            targets = [types.SimpleNamespace(identity="remote.tv", labels=("거실 TV",), domains={"remote"})]
+            targets = [correction.Target("name", "remote.tv", ("거실 TV",), frozenset({"remote"}))]
             self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets),
                              {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
+            scoped = [correction.Target("area", "living", ("거실",)),
+                      correction.Target("name", "remote.tv", ("TV",), frozenset({"remote"}), area_id="living")]
+            opts = {settings.MASTER: True, settings.AREA: True, settings.AREA_THRESHOLD: 70}
+            self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", "거살 TV", lambda: scoped, options=opts),
+                             {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
+            self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", "거살 TV", lambda: scoped,
+                                                            options={**opts, settings.AREA: False}))[0], "unavailable")
             self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", "안방 TV", lambda: targets))[0], "unavailable")
             states.append(types.SimpleNamespace(entity_id="remote.bedroom", state="on"))
             hass.exposed.add("remote.bedroom")
             registry_entries["remote.bedroom"] = types.SimpleNamespace(device_id="tv2")
-            targets.append(types.SimpleNamespace(identity="remote.bedroom", labels=("안방 TV",), domains={"remote"}))
+            targets.append(correction.Target("name", "remote.bedroom", ("안방 TV",), frozenset({"remote"})))
             self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", None, lambda: targets))[0], "target")
             hass.data["assist_google_tv"]["tv_entity_id"] = "remote.tv"
             self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", None, lambda: targets),
@@ -208,12 +271,12 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
             hass.data["assist_google_tv"].clear()
             self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets),
                              {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
-            targets[1].labels = ("거실 TV",)
+            targets[1] = correction.Target("name", "remote.bedroom", ("거실 TV",), frozenset({"remote"}))
             self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets))[0], "target")
             states.pop()
             registry_entries["media_player.tv"].device_id = "other"
             self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets))[0], "cast")
-            targets.append(types.SimpleNamespace(identity="media_player.tv", labels=("거실 Cast",), domains={"media_player"}))
+            targets.append(correction.Target("name", "media_player.tv", ("거실 Cast",), frozenset({"media_player"})))
             self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", None, lambda: targets,
                                             cast_label="거실 Cast", selected_player="remote.tv", candidates=("media_player.tv",)),
                              {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})

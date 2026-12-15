@@ -287,7 +287,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 self.hass, user_input, providers, self._correction_targets, self.entry.options, alarm_question,
             )
         elif GOOGLE_TV_PROVIDER in providers and isinstance(alarm_question, GoogleTVQuestion):
-            speech = await async_google_tv_response(self.hass, user_input, self._correction_targets, alarm_question)
+            speech = await async_google_tv_response(self.hass, user_input, self._correction_targets, alarm_question, options=self.entry.options)
         elif isinstance(alarm_question, HistoryQuestion) and HISTORY_PROVIDER in providers:
             speech = await async_history_response(self.hass, user_input, self._correction_targets, self.entry.options, history_debug, alarm_question)
         elif isinstance(alarm_question, WeatherQuestion):
@@ -316,7 +316,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             )
         # Route explicit Google TV requests to the selected integration. Related file: google_tv.py.
         if speech is None and GOOGLE_TV_PROVIDER in providers:
-            speech = await async_google_tv_response(self.hass, user_input, self._correction_targets)
+            speech = await async_google_tv_response(self.hass, user_input, self._correction_targets, options=self.entry.options)
         # Route radio playback through the selected provider. Related file: radio.py.
         if speech is None and any(isinstance(item, str) and item.startswith("korea_radio_hacs_") for item in providers):
             speech = await async_radio_response(
