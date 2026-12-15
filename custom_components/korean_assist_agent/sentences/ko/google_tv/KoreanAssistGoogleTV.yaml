@@ -19,6 +19,12 @@ intents:
       - sentences:
           - "{tv_target:target}에서 (유튜브|youtube)(에서|로) {tv_title:title} <play>"
           - "(유튜브|youtube)(에서|로) {tv_title:title} <play>"
+  # Keep the work title separate from the latest-episode particles; related: google_tv.py.
+  KoreanGoogleTVNetflixLatest:
+    data:
+      - sentences:
+          - "{tv_target:target}에서 (넷플릭스|netflix)(에서|로) {tv_title:title}[의] 최신(화|편|회)[을|를] <play>"
+          - "(넷플릭스|netflix)(에서|로) {tv_title:title}[의] 최신(화|편|회)[을|를] <play>"
   KoreanGoogleTVNetflix:
     data:
       - sentences:

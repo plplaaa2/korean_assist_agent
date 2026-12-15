@@ -127,6 +127,11 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
             ("유튜브에서 음악 틀어줘", "assist_google_tv", "assist_google_tv__youtube_search_play", {"query": "음악"}),
             ("넷플릭스에서 작품 시즌 2 3화 틀어줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "작품", "season": 2, "episode": 3}),
             ("넷플릭스에서 작품 최신화 틀어줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "작품", "latest": True}),
+            ("넷플릭스에서 장송의 프리렌의 최신화를 틀어줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "장송의 프리렌", "latest": True}),
+            ("넷플릭스에서 장송의 프리렌 최신편을 재생해줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "장송의 프리렌", "latest": True}),
+            ("넷플릭스에서 장송의 프리렌의 2화를 재생해줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "장송의 프리렌", "episode": 2}),
+            ("넷플릭스에서 장송의 프리렌 시즌 2의 3화를 틀어줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "장송의 프리렌", "season": 2, "episode": 3}),
+            ("넷플릭스에서 너의 이름은 최신화를 재생해줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "너의 이름은", "latest": True}),
             ("TV 유튜브 앱 열어줘", "assist_google_tv_apps", "assist_google_tv__open_app", {"app_name": "YouTube"}),
             ("TV 넷플릭스 앱 종료해줘", "assist_google_tv_apps", "assist_google_tv__stop_app", {"app_name": "Netflix"}),
             ("TV 입력을 HDMI 2로 바꿔줘", "assist_google_tv_apps", "assist_google_tv__select_input", {"input": "HDMI 2"}),
@@ -139,6 +144,9 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(router.recognize_extended("거실 TV 넷플릭스 앱 종료해줘"))
         self.assertIsNone(router.recognize_extended("TV 에어컨으로 바꿔줘"))
         self.assertEqual(router.recognize_extended("거실 TV에서 유튜브로 음악 틀어줘")[4], "거실 TV")
+        latest_with_target = router.recognize_extended("거실 TV에서 넷플릭스로 장송의 프리렌의 최신화를 틀어줘")
+        self.assertEqual(latest_with_target[2], {"query": "장송의 프리렌", "latest": True})
+        self.assertEqual(latest_with_target[4], "거실 TV")
         self.assertEqual(router.recognize_extended("유튜브에서 음악 틀어줘")[4], None)
 
     async def test_playback_dispatch_and_ambiguous_target(self):

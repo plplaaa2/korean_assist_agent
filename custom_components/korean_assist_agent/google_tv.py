@@ -67,14 +67,18 @@ def recognize_extended(text):
         return None
     intent = match.intent.name
     slots = {item.name: item.value for item in match.entities_list}
-    if intent in ("KoreanGoogleTVYouTube", "KoreanGoogleTVNetflix"):
+    if intent in ("KoreanGoogleTVYouTube", "KoreanGoogleTVNetflix", "KoreanGoogleTVNetflixLatest"):
         provider = "assist_google_tv" if intent == "KoreanGoogleTVYouTube" else "assist_google_tv_netflix"
         tool = "assist_google_tv__youtube_search_play" if provider == "assist_google_tv" else "assist_google_tv__netflix_play"
         title = slots["title"].strip()
         arguments = {"query": title}
         if provider == "assist_google_tv_netflix":
-            latest = re.fullmatch(r"(.+?)\s+최신(?:화|편)", title)
-            episode = re.fullmatch(r"(.+?)\s+(?:시즌\s*(\d+)\s*)?(\d+)\s*화", title)
+            # Parse only episode qualifiers and their grammatical particles; retain the title's internal words.
+            # Related files: sentences/ko/google_tv/, tests/test_google_tv.py.
+            if intent == "KoreanGoogleTVNetflixLatest":
+                return provider, tool, {"query": title, "latest": True}, "playback_requested", slots.get("target")
+            latest = re.fullmatch(r"(.+?)(?:의)?\s+최신(?:화|편|회)(?:을|를)?", title)
+            episode = re.fullmatch(r"(.+?)(?:의)?\s+(?:시즌\s*(\d+)(?:의)?\s*)?(\d+)\s*화(?:을|를)?", title)
             if latest:
                 arguments = {"query": latest.group(1), "latest": True}
             elif episode:
