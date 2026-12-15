@@ -224,6 +224,7 @@ class CorrectionTests(IsolatedAsyncioTestCase):
             agent_module.AlarmQuestion("질문", "alarm", {}, "time"),
             agent_module.ScheduleQuestion("질문", None, "target"),
             agent_module.RadioQuestion("질문"),
+            agent_module.GoogleTVQuestion("질문", "provider", "tool", {}, "status", "target", ("remote.tv",)),
             agent_module.HistoryQuestion("질문", "history", {}, "text"),
             agent_module.WeatherQuestion("질문", True),
         )

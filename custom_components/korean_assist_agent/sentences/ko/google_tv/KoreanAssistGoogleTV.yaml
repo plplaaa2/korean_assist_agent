@@ -1,0 +1,51 @@
+# Korean Google TV local intents; related: google_tv.py and tests/test_google_tv.py.
+language: ko
+intents:
+  KoreanGoogleTVHome:
+    data:
+      - sentences:
+          - "<tv> (홈으로|홈[ 화면][으로] (가|이동))<ending>"
+  KoreanGoogleTVShutdown:
+    data:
+      - sentences:
+          - "<tv>[를|을] 완전(히|하게) (꺼|종료)<ending>"
+          - "<tv>[를|을] 완전 (꺼|종료)<ending>"
+  KoreanGoogleTVStandby:
+    data:
+      - sentences:
+          - "<tv>[를|을] (꺼|끄기)<ending>"
+  KoreanGoogleTVYouTube:
+    data:
+      - sentences:
+          - "{tv_target:target}에서 (유튜브|youtube)(에서|로) {tv_title:title} <play>"
+          - "(유튜브|youtube)(에서|로) {tv_title:title} <play>"
+  KoreanGoogleTVNetflix:
+    data:
+      - sentences:
+          - "{tv_target:target}에서 (넷플릭스|netflix)(에서|로) {tv_title:title} <play>"
+          - "(넷플릭스|netflix)(에서|로) {tv_title:title} <play>"
+  KoreanGoogleTVOpenApp:
+    data:
+      - sentences:
+          - "<tv> [에서] {tv_app:app} [앱|앱을] (열어|실행해|실행)<ending>"
+  KoreanGoogleTVStopApp:
+    data:
+      - sentences:
+          - "<tv> [에서] {tv_app:app} [앱|앱을] (종료해|종료)<ending>"
+  KoreanGoogleTVInput:
+    data:
+      - sentences:
+          - "<tv> [입력|입력을] {tv_input:input}(으로|로) (바꿔|전환해|전환)<ending>"
+expansion_rules:
+  tv: "[구글[ ]] (티비|tv)"
+  ending: "[[ ](줘|주세요|해줘|해주세요)]"
+  play: "(틀어|재생해|재생|보여)<ending>"
+lists:
+  tv_target:
+    wildcard: true
+  tv_title:
+    wildcard: true
+  tv_app:
+    wildcard: true
+  tv_input:
+    wildcard: true

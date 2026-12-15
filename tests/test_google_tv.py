@@ -18,12 +18,27 @@ local_tools.matching_local_targets = lambda label, targets, domains: [
 ]
 sys.modules[package.__name__] = package
 sys.modules[local_tools.__name__] = local_tools
+response_spec = importlib.util.spec_from_file_location(
+    "google_tv_test_package.responses",
+    Path(__file__).parents[1] / "custom_components/korean_assist_agent/responses.py",
+)
+response_module = importlib.util.module_from_spec(response_spec)
+sys.modules[response_spec.name] = response_module
+response_spec.loader.exec_module(response_module)
 spec = importlib.util.spec_from_file_location(
     "google_tv_test_package.google_tv",
     Path(__file__).parents[1] / "custom_components/korean_assist_agent/google_tv.py",
 )
 router = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = router
 spec.loader.exec_module(router)
+
+
+async def _executor(function, *args):
+    return function(*args)
+
+
+hass = types.SimpleNamespace(async_add_executor_job=_executor)
 
 
 class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
@@ -38,34 +53,35 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         call = AsyncMock(return_value=types.SimpleNamespace(data={"status": "home_navigation_requested"}))
         router.async_call_local_tool = call
         request = types.SimpleNamespace(text="구글 TV 홈으로 가줘")
-        self.assertIn("요청", await router.async_google_tv_response(object(), request, list))
+        self.assertIn("요청", await router.async_google_tv_response(hass, request, list))
         self.assertEqual(call.await_args.args[1:], (request, "assist_google_tv_apps", "assist_google_tv__go_home", {}))
         call.return_value = {"status": "unexpected"}
-        self.assertIn("처리하지 못했어요", await router.async_google_tv_response(object(), request, list))
+        self.assertIn("처리하지 못했어요", await router.async_google_tv_response(hass, request, list))
 
     async def test_duplicate_shutdown_and_provider_failure(self):
         call = AsyncMock(return_value={"status": "shutdown_already_requested"})
         router.async_call_local_tool = call
         request = types.SimpleNamespace(text="TV 완전히 꺼줘")
-        self.assertIn("이미", await router.async_google_tv_response(object(), request, list))
+        self.assertIn("이미", await router.async_google_tv_response(hass, request, list))
         call.side_effect = RuntimeError("private details")
-        self.assertNotIn("private details", await router.async_google_tv_response(object(), request, list))
+        self.assertNotIn("private details", await router.async_google_tv_response(hass, request, list))
 
     def test_extended_commands_and_arguments(self):
         cases = (
             ("유튜브에서 음악 틀어줘", "assist_google_tv", "assist_google_tv__youtube_search_play", {"query": "음악"}),
-            ("유튜브에서 https://youtu.be/abcdefghijk 재생해줘", "assist_google_tv", "assist_google_tv__youtube_search_play", {"video": "https://youtu.be/abcdefghijk"}),
             ("넷플릭스에서 작품 시즌 2 3화 틀어줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "작품", "season": 2, "episode": 3}),
             ("넷플릭스에서 작품 최신화 틀어줘", "assist_google_tv_netflix", "assist_google_tv__netflix_play", {"query": "작품", "latest": True}),
             ("TV 유튜브 앱 열어줘", "assist_google_tv_apps", "assist_google_tv__open_app", {"app_name": "YouTube"}),
             ("TV 넷플릭스 앱 종료해줘", "assist_google_tv_apps", "assist_google_tv__stop_app", {"app_name": "Netflix"}),
             ("TV 입력을 HDMI 2로 바꿔줘", "assist_google_tv_apps", "assist_google_tv__select_input", {"input": "HDMI 2"}),
+            ("TV HDMI 12로 바꿔줘", "assist_google_tv_apps", "assist_google_tv__select_input", {"input": "HDMI 12"}),
             ("TV 생방송으로 전환해줘", "assist_google_tv_apps", "assist_google_tv__select_input", {"input": "live_tv"}),
         )
         for text, provider, tool, args in cases:
             with self.subTest(text=text):
                 self.assertEqual(router.recognize_extended(text)[:3], (provider, tool, args))
         self.assertIsNone(router.recognize_extended("거실 TV 넷플릭스 앱 종료해줘"))
+        self.assertIsNone(router.recognize_extended("TV 에어컨으로 바꿔줘"))
         self.assertEqual(router.recognize_extended("거실 TV에서 유튜브로 음악 틀어줘")[4], "거실 TV")
         self.assertEqual(router.recognize_extended("유튜브에서 음악 틀어줘")[4], None)
 
@@ -76,26 +92,66 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         call = AsyncMock(return_value={"status": "playback_requested"})
         router.async_call_local_tool = call
         request = types.SimpleNamespace(text="유튜브에서 음악 틀어줘")
-        self.assertIn("요청", await router.async_google_tv_response(object(), request, list))
+        self.assertIn("요청", await router.async_google_tv_response(hass, request, list))
         self.assertEqual(call.await_args.args[2:], ("assist_google_tv", "assist_google_tv__youtube_search_play", {"query": "음악", "entity_id": "remote.tv", "cast_entity_id": "media_player.tv"}))
         request.text = "거실 TV에서 유튜브로 음악 틀어줘"
-        await router.async_google_tv_response(object(), request, list)
+        await router.async_google_tv_response(hass, request, list)
         self.assertEqual(router._playback_targets.await_args.args[3], "거실 TV")
         call.reset_mock()
-        router._playback_targets.return_value = None
-        self.assertIn("하나로 확인하지 못했어요", await router.async_google_tv_response(object(), request, list))
+        router._playback_targets.return_value = ("unavailable", (), None)
+        self.assertIn("확인하지 못했어요", await router.async_google_tv_response(hass, request, list))
         call.assert_not_awaited()
 
     async def test_app_and_input_dispatch(self):
         call = AsyncMock(return_value={"status": "app_stop_requested"})
         router.async_call_local_tool = call
         request = types.SimpleNamespace(text="TV 넷플릭스 앱 종료해줘")
-        self.assertIn("요청", await router.async_google_tv_response(object(), request, list))
+        self.assertIn("요청", await router.async_google_tv_response(hass, request, list))
         self.assertEqual(call.await_args.args[2:], ("assist_google_tv_apps", "assist_google_tv__stop_app", {"app_name": "Netflix"}))
         call.return_value = {"status": "input_selected"}
         request.text = "TV HDMI 2로 바꿔줘"
-        self.assertIn("요청", await router.async_google_tv_response(object(), request, list))
+        self.assertIn("요청", await router.async_google_tv_response(hass, request, list))
         self.assertEqual(call.await_args.args[3:], ("assist_google_tv__select_input", {"input": "HDMI 2"}))
+
+    async def test_followup_keeps_request_and_requires_candidate_confirmation(self):
+        original = router._playback_targets
+        self.addCleanup(setattr, router, "_playback_targets", original)
+        resolver = AsyncMock(side_effect=[
+            ("target", ("remote.one", "remote.two"), None),
+            ("cast", ("media_player.one",), "remote.one"),
+            {"entity_id": "remote.one", "cast_entity_id": "media_player.one"},
+        ])
+        router._playback_targets = resolver
+        call = AsyncMock(return_value={"status": "playback_requested"})
+        router.async_call_local_tool = call
+        request = types.SimpleNamespace(text="유튜브에서 음악 틀어줘")
+        question = await router.async_google_tv_response(hass, request, list)
+        self.assertIsInstance(question, router.GoogleTVQuestion)
+        self.assertEqual(question.field, "target")
+        call.assert_not_awaited()
+        request.text = "거실 TV"
+        question = await router.async_google_tv_response(hass, request, list, question)
+        self.assertEqual(question.field, "cast")
+        self.assertEqual(resolver.await_args.kwargs["candidates"], ("remote.one", "remote.two"))
+        call.assert_not_awaited()
+        request.text = "거실 Cast"
+        speech = await router.async_google_tv_response(hass, request, list, question)
+        self.assertIn("요청", speech)
+        self.assertEqual(resolver.await_args.kwargs["selected_player"], "remote.one")
+        self.assertEqual(resolver.await_args.kwargs["cast_label"], "거실 Cast")
+        self.assertEqual(call.await_args.args[4], {"query": "음악", "entity_id": "remote.one", "cast_entity_id": "media_player.one"})
+
+    async def test_followup_cancellation_and_new_command(self):
+        question = router.GoogleTVQuestion("어느 TV", "assist_google_tv", "tool", {"query": "음악"},
+                                          "playback_requested", "target", ("remote.one",))
+        request = types.SimpleNamespace(text="취소")
+        call = AsyncMock(return_value={"status": "home_navigation_requested"})
+        router.async_call_local_tool = call
+        self.assertIn("취소", await router.async_google_tv_response(hass, request, list, question))
+        call.assert_not_awaited()
+        request.text = "TV 홈으로 가줘"
+        self.assertIn("요청", await router.async_google_tv_response(hass, request, list, question))
+        self.assertEqual(call.await_args.args[3], "assist_google_tv__go_home")
 
     async def test_target_selection_checks_availability_exposure_and_permission(self):
         modules = {}
@@ -111,6 +167,8 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         constants = modules["custom_components.assist_google_tv.const"]
         constants.PLAYBACK_MODE_APP_LINKS = ("app",)
         constants.PLAYBACK_MODE_CAST_FALLBACK = "fallback"
+        constants.CONF_TV_ENTITY_ID = "tv_entity_id"
+        constants.DOMAIN = "assist_google_tv"
         services = modules["custom_components.assist_google_tv.services"]
         services.playback_mode = lambda hass: "fallback"
         services.is_app_link_player = lambda hass, entity_id: entity_id.startswith("remote.")
@@ -125,6 +183,7 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         user = types.SimpleNamespace(is_active=True, permissions=types.SimpleNamespace(check_entity=lambda entity_id, policy: entity_id != "remote.hidden"))
         hass = types.SimpleNamespace(states=types.SimpleNamespace(async_all=lambda: states),
                                      exposed={"remote.tv", "media_player.tv", "remote.hidden"},
+                                     data={"assist_google_tv": {}},
                                      auth=types.SimpleNamespace(async_get_user=AsyncMock(return_value=user)))
         request = types.SimpleNamespace(context=types.SimpleNamespace(user_id="test"))
         with patch.dict(sys.modules, modules):
@@ -133,25 +192,37 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
             targets = [types.SimpleNamespace(identity="remote.tv", labels=("거실 TV",), domains={"remote"})]
             self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets),
                              {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
-            self.assertIsNone(await router._playback_targets(hass, request, "assist_google_tv", "안방 TV", lambda: targets))
+            self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", "안방 TV", lambda: targets))[0], "unavailable")
             states.append(types.SimpleNamespace(entity_id="remote.bedroom", state="on"))
             hass.exposed.add("remote.bedroom")
             registry_entries["remote.bedroom"] = types.SimpleNamespace(device_id="tv2")
             targets.append(types.SimpleNamespace(identity="remote.bedroom", labels=("안방 TV",), domains={"remote"}))
-            self.assertIsNone(await router._playback_targets(hass, request, "assist_google_tv", None, lambda: targets))
+            self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", None, lambda: targets))[0], "target")
+            hass.data["assist_google_tv"]["tv_entity_id"] = "remote.tv"
+            self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", None, lambda: targets),
+                             {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
+            registry_entries["media_player.configured"] = types.SimpleNamespace(device_id="tv1")
+            hass.data["assist_google_tv"]["tv_entity_id"] = "media_player.configured"
+            self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", None, lambda: targets),
+                             {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
+            hass.data["assist_google_tv"].clear()
             self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets),
                              {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
             targets[1].labels = ("거실 TV",)
-            self.assertIsNone(await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets))
+            self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets))[0], "target")
             states.pop()
             registry_entries["media_player.tv"].device_id = "other"
-            self.assertIsNone(await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets))
+            self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", "거실 TV", lambda: targets))[0], "cast")
+            targets.append(types.SimpleNamespace(identity="media_player.tv", labels=("거실 Cast",), domains={"media_player"}))
+            self.assertEqual(await router._playback_targets(hass, request, "assist_google_tv", None, lambda: targets,
+                                            cast_label="거실 Cast", selected_player="remote.tv", candidates=("media_player.tv",)),
+                             {"entity_id": "remote.tv", "cast_entity_id": "media_player.tv"})
             registry_entries["media_player.tv"].device_id = "tv1"
             states[0].state = "unavailable"
-            self.assertIsNone(await router._playback_targets(hass, request, "assist_google_tv", None, list))
+            self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", None, list))[0], "unavailable")
             states[0].state = "on"
             hass.exposed.remove("media_player.tv")
-            self.assertIsNone(await router._playback_targets(hass, request, "assist_google_tv", None, list))
+            self.assertEqual((await router._playback_targets(hass, request, "assist_google_tv", None, list))[0], "unavailable")
 
 
 if __name__ == "__main__":

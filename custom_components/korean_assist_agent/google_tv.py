@@ -1,51 +1,76 @@
-"""Route explicit Google TV commands. Related files: conversation.py, local_tools.py, settings.py."""
+"""Route Google TV intents. Related files: conversation.py, local_tools.py, sentences/ko/google_tv/."""
 
 import logging
 import re
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+
+import yaml
+from hassil import Intents, recognize
 
 from .local_tools import async_call_local_tool, matching_local_targets
+from .responses import load_responses, response
 
 _LOGGER = logging.getLogger(__name__)
-_PREFIX = r"(?:구글\s*)?(?:티비|tv)"
-_ENDING = r"(?:\s*(?:줘|주세요|해줘|해주세요))?"
+_SENTENCES = Path(__file__).parent / "sentences" / "ko" / "google_tv" / "KoreanAssistGoogleTV.yaml"
 
 # Limit the initial routing to unambiguous configured-TV operations.
 # Related files: conversation.py, tests/test_google_tv.py.
-_COMMANDS = (
-    (re.compile(rf"{_PREFIX}\s*(?:홈(?:\s*화면)?(?:으로)?\s*(?:가|이동)|홈으로){_ENDING}", re.I),
-     "assist_google_tv__go_home", "홈 화면으로 이동을 요청했어요."),
-    (re.compile(rf"{_PREFIX}\s*(?:를|을)?\s*완전(?:히|하게)?\s*(?:꺼|종료){_ENDING}", re.I),
-     "assist_google_tv__shutdown_tv", "TV 완전 종료를 요청했어요."),
-    (re.compile(rf"{_PREFIX}\s*(?:를|을)?\s*(?:꺼|끄기){_ENDING}", re.I),
-     "assist_google_tv__turn_off_tv", "TV 대기 모드를 요청했어요."),
-)
+_COMMANDS = {
+    "KoreanGoogleTVHome": ("assist_google_tv__go_home", "home"),
+    "KoreanGoogleTVShutdown": ("assist_google_tv__shutdown_tv", "shutdown"),
+    "KoreanGoogleTVStandby": ("assist_google_tv__turn_off_tv", "standby"),
+}
+
+
+@dataclass(frozen=True)
+class GoogleTVQuestion:
+    """Keep playback arguments and the authorized candidates for one follow-up."""
+
+    speech: str
+    provider: str
+    tool: str
+    arguments: dict
+    expected_status: str
+    field: str
+    candidates: tuple[str, ...]
+    selected_player: str | None = None
+    failures: int = 0
+
+
+@cache
+def _load_intents():
+    """Load the local sentence catalog in an executor."""
+    with _SENTENCES.open(encoding="utf-8") as file:
+        return Intents.from_dict(yaml.safe_load(file))
+
+
+def _recognize(text):
+    """Recognize one complete Google TV request."""
+    return recognize(text, _load_intents())
 
 
 def recognize_google_tv(text):
     """Recognize a complete command without guessing an additional target."""
-    for pattern, tool, speech in _COMMANDS:
-        if pattern.fullmatch(text.strip().rstrip(".!?")):
-            return tool, speech
-    return None
+    match = _recognize(text)
+    return _COMMANDS.get(match.intent.name) if match else None
 
 
 # Parse explicit provider and action names and preserve any requested target.
 # Related files: conversation.py, tests/test_google_tv.py.
 def recognize_extended(text):
-    text = text.strip().rstrip(".!?")
-    play = re.fullmatch(
-        rf"(?:(?P<target>.+?)에서\s+)?(?P<service>유튜브|youtube|넷플릭스|netflix)(?:에서|로)\s+(?P<title>.+?)\s*(?:틀어|재생해|재생|보여){_ENDING}",
-        text, re.I,
-    )
-    if play:
-        service = play.group("service").casefold()
-        provider = "assist_google_tv" if service in ("유튜브", "youtube") else "assist_google_tv_netflix"
+    match = _recognize(text)
+    if not match:
+        return None
+    intent = match.intent.name
+    slots = {item.name: item.value for item in match.entities_list}
+    if intent in ("KoreanGoogleTVYouTube", "KoreanGoogleTVNetflix"):
+        provider = "assist_google_tv" if intent == "KoreanGoogleTVYouTube" else "assist_google_tv_netflix"
         tool = "assist_google_tv__youtube_search_play" if provider == "assist_google_tv" else "assist_google_tv__netflix_play"
-        title = play.group("title").strip()
+        title = slots["title"].strip()
         arguments = {"query": title}
-        if provider == "assist_google_tv" and (re.match(r"https?://", title, re.I) or re.fullmatch(r"[A-Za-z0-9_-]{11}", title)):
-            arguments = {"video": title}
-        elif provider == "assist_google_tv_netflix":
+        if provider == "assist_google_tv_netflix":
             latest = re.fullmatch(r"(.+?)\s+최신(?:화|편)", title)
             episode = re.fullmatch(r"(.+?)\s+(?:시즌\s*(\d+)\s*)?(\d+)\s*화", title)
             if latest:
@@ -54,22 +79,16 @@ def recognize_extended(text):
                 arguments = {"query": episode.group(1), "episode": int(episode.group(3))}
                 if episode.group(2):
                     arguments["season"] = int(episode.group(2))
-        return provider, tool, arguments, "playback_requested", play.group("target")
-    app = re.fullmatch(
-        rf"{_PREFIX}\s*(?:에서\s*)?(?P<app>.+?)\s*(?:앱을?|앱)?\s*(?P<action>열어|실행해|실행|종료해|종료){_ENDING}",
-        text, re.I,
-    )
-    if app:
-        name = app.group("app").strip()
+        return provider, tool, arguments, "playback_requested", slots.get("target")
+    if intent in ("KoreanGoogleTVOpenApp", "KoreanGoogleTVStopApp"):
+        name = slots["app"].strip()
         name = {"유튜브": "YouTube", "넷플릭스": "Netflix"}.get(name.casefold(), name)
-        stop = app.group("action").startswith("종료")
+        stop = intent == "KoreanGoogleTVStopApp"
         return "assist_google_tv_apps", "assist_google_tv__stop_app" if stop else "assist_google_tv__open_app", {"app_name": name}, "app_stop_requested" if stop else "app_launch_requested", None
-    source = re.fullmatch(
-        rf"{_PREFIX}\s*(?:입력을?\s*)?(?P<input>HDMI\s*[1-9][0-9]*|AV|TV|생방송)(?:으로|로)\s*(?:바꿔|전환해|전환){_ENDING}",
-        text, re.I,
-    )
-    if source:
-        value = source.group("input")
+    if intent == "KoreanGoogleTVInput":
+        value = slots["input"]
+        if not re.fullmatch(r"(?:HDMI\s*[1-9][0-9]*|AV|TV|생방송)", value, re.I):
+            return None
         value = "live_tv" if value == "생방송" else re.sub(r"\s+", " ", value.upper()).strip()
         return "assist_google_tv_apps", "assist_google_tv__select_input", {"input": value}, "input_selected", None
     return None
@@ -77,17 +96,18 @@ def recognize_extended(text):
 
 # Find a single exposed and authorized compatible target for playback.
 # Related files: local_tools.py, assist_google_tv/llm.py, tests/test_google_tv.py.
-async def _playback_targets(hass, request, provider, target_label, targets):
+async def _playback_targets(hass, request, provider, target_label, targets, *,
+                            cast_label=None, selected_player=None, candidates=()):
     from homeassistant.auth.permissions.const import POLICY_CONTROL
     from homeassistant.components.homeassistant import exposed_entities
     from homeassistant.helpers import entity_registry
-    from custom_components.assist_google_tv.const import PLAYBACK_MODE_APP_LINKS, PLAYBACK_MODE_CAST_FALLBACK
+    from custom_components.assist_google_tv.const import CONF_TV_ENTITY_ID, DOMAIN, PLAYBACK_MODE_APP_LINKS, PLAYBACK_MODE_CAST_FALLBACK
     from custom_components.assist_google_tv.services import is_app_link_player, is_cast_player, playback_mode
 
     user_id = getattr(request.context, "user_id", None)
     user = await hass.auth.async_get_user(user_id) if user_id else None
     if user_id and (user is None or not user.is_active):
-        return None
+        return ("unavailable", (), None)
 
     def allowed(state, predicate):
         entity_id = state.entity_id
@@ -97,52 +117,98 @@ async def _playback_targets(hass, request, provider, target_label, targets):
                 and (user is None or user.permissions.check_entity(entity_id, POLICY_CONTROL)))
 
     states = hass.states.async_all()
+    registry = entity_registry.async_get(hass)
     app_link = provider == "assist_google_tv_netflix" or playback_mode(hass) in (*PLAYBACK_MODE_APP_LINKS, PLAYBACK_MODE_CAST_FALLBACK)
     domain = "remote." if app_link else "media_player."
     predicate = is_app_link_player if app_link else is_cast_player
     players = [state.entity_id for state in states if state.entity_id.startswith(domain) and allowed(state, predicate)]
+    if selected_player:
+        players = [entity_id for entity_id in players if entity_id == selected_player]
     if target_label:
         matching = matching_local_targets(target_label, targets(), frozenset({domain[:-1]}))
         identities = {target.identity for target in matching}
         players = [entity_id for entity_id in players if entity_id in identities]
-    if len(players) != 1:
-        return None
+    elif not selected_player:
+        configured = hass.data.get(DOMAIN, {}).get(CONF_TV_ENTITY_ID)
+        if configured in players:
+            players = [configured]
+        elif configured and (configured_entry := registry.async_get(configured)) and configured_entry.device_id:
+            related = [entity_id for entity_id in players
+                       if (entry := registry.async_get(entity_id)) is not None
+                       and entry.device_id == configured_entry.device_id]
+            if len(related) == 1:
+                players = related
+    if candidates and not cast_label:
+        players = [entity_id for entity_id in players if entity_id in candidates]
+    if len(players) > 1:
+        return ("target", tuple(players), None)
+    if not players:
+        return ("unavailable", (), None)
     arguments = {"entity_id": players[0]}
     if provider == "assist_google_tv" and app_link:
-        registry = entity_registry.async_get(hass)
         selected = registry.async_get(players[0])
         device_id = selected.device_id if selected else None
-        if not device_id:
-            return None
-        cast = [state.entity_id for state in states if state.entity_id.startswith("media_player.")
-                and allowed(state, is_cast_player)
-                and (entry := registry.async_get(state.entity_id)) is not None
-                and entry.device_id == device_id]
+        available_cast = [state.entity_id for state in states if state.entity_id.startswith("media_player.")
+                          and allowed(state, is_cast_player)]
+        if cast_label:
+            matching = matching_local_targets(cast_label, targets(), frozenset({"media_player"}))
+            identities = {target.identity for target in matching}
+            cast = [entity_id for entity_id in available_cast if entity_id in identities and entity_id in candidates]
+        else:
+            cast = [entity_id for entity_id in available_cast if device_id
+                    and (entry := registry.async_get(entity_id)) is not None and entry.device_id == device_id]
+            if len(cast) != 1:
+                return ("cast", tuple(available_cast), players[0]) if available_cast else ("unavailable", (), None)
         if len(cast) != 1:
-            return None
+            return ("cast", tuple(candidates), players[0]) if candidates else ("unavailable", (), None)
         arguments["cast_entity_id"] = cast[0]
     return arguments
 
 
 # Invoke the registered provider with the original request context.
 # Related files: local_tools.py, tests/test_google_tv.py.
-async def async_google_tv_response(hass, request, targets):
+async def async_google_tv_response(hass, request, targets, question=None):
     """Return None for other commands and avoid exposing provider errors."""
-    command = recognize_google_tv(request.text)
-    extended = recognize_extended(request.text) if command is None else None
+    await hass.async_add_executor_job(load_responses)
+    text = request.text.strip()
+    if question and text in ("취소", "그만", "아니", "됐어", "그만해"):
+        return response("google_tv", "cancelled")
+    command = await hass.async_add_executor_job(recognize_google_tv, text)
+    extended = await hass.async_add_executor_job(recognize_extended, text) if command is None else None
+    continuing = bool(question and not command and not extended)
+    if continuing:
+        if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
+            return None
+        extended = (question.provider, question.tool, dict(question.arguments), question.expected_status,
+                    text if question.field == "target" else None)
     if command is None and extended is None:
         return None
     try:
         if extended:
             provider, tool, arguments, expected_status, target_label = extended
             if provider in ("assist_google_tv", "assist_google_tv_netflix"):
-                playback_targets = await _playback_targets(hass, request, provider, target_label, targets)
-                if playback_targets is None:
-                    return "사용할 TV를 하나로 확인하지 못했어요. TV 이름, Assist 노출과 Google TV 설정을 확인해 주세요."
+                pending = question if continuing else None
+                playback_targets = await _playback_targets(
+                    hass, request, provider, target_label, targets,
+                    cast_label=text if pending and pending.field == "cast" else None,
+                    selected_player=pending.selected_player if pending else None,
+                    candidates=pending.candidates if pending else (),
+                )
+                if not isinstance(playback_targets, dict):
+                    field, possible, selected = playback_targets
+                    if field == "unavailable" or not possible:
+                        return response("google_tv", "unavailable")
+                    if pending and pending.field == field and pending.failures:
+                        return response("google_tv", "unavailable")
+                    key = "retry_target" if pending and pending.field == field else "ask_" + field
+                    return GoogleTVQuestion(response("google_tv", key), provider, tool, dict(arguments),
+                                            expected_status, field, possible, selected,
+                                            1 if pending and pending.field == field else 0)
                 arguments.update(playback_targets)
-            speech = "Google TV에 요청했어요."
+            speech = response("google_tv", "requested")
         else:
-            tool, speech = command
+            tool, speech_key = command
+            speech = response("google_tv", speech_key)
             provider, arguments = "assist_google_tv_apps", {}
             expected_status = {
                 "assist_google_tv__go_home": "home_navigation_requested",
@@ -152,9 +218,9 @@ async def async_google_tv_response(hass, request, targets):
         result = await async_call_local_tool(hass, request, provider, tool, arguments)
         data = getattr(result, "data", result)
         if not getattr(result, "error", False) and isinstance(data, dict) and data.get("status") == "shutdown_already_requested":
-            return "TV 완전 종료가 이미 요청됐어요."
+            return response("google_tv", "shutdown_pending")
         if not getattr(result, "error", False) and isinstance(data, dict) and data.get("status") == expected_status:
             return speech
     except Exception as error:
         _LOGGER.warning("Local Google TV tool failed (%s)", type(error).__name__)
-    return "Google TV 요청을 처리하지 못했어요. 연결과 도구 설정을 확인해 주세요."
+    return response("google_tv", "failed")
