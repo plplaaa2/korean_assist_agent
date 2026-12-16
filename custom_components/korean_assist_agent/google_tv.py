@@ -67,6 +67,19 @@ def recognize_extended(text):
         return None
     intent = match.intent.name
     slots = {item.name: item.value for item in match.entities_list}
+    # Keep named TV commands scoped to the configured provider target.
+    # Related files: sentences/ko/google_tv/, tests/test_google_tv.py.
+    target = slots.get("target")
+    if target and intent in ("KoreanGoogleTVTargetHome", "KoreanGoogleTVTargetShutdown", "KoreanGoogleTVTargetStandby", "KoreanGoogleTVTargetStopApp", "KoreanGoogleTVTargetInput"):
+        target = f"{target} TV"
+    target_commands = {
+        "KoreanGoogleTVTargetHome": ("assist_google_tv__go_home", "home_navigation_requested"),
+        "KoreanGoogleTVTargetShutdown": ("assist_google_tv__shutdown_tv", "shutdown_requested"),
+        "KoreanGoogleTVTargetStandby": ("assist_google_tv__turn_off_tv", "standby_requested"),
+    }
+    if intent in target_commands:
+        tool, status = target_commands[intent]
+        return "assist_google_tv_apps", tool, {}, status, target
     if intent in ("KoreanGoogleTVYouTube", "KoreanGoogleTVNetflix", "KoreanGoogleTVNetflixLatest"):
         provider = "assist_google_tv" if intent == "KoreanGoogleTVYouTube" else "assist_google_tv_netflix"
         tool = "assist_google_tv__youtube_search_play" if provider == "assist_google_tv" else "assist_google_tv__netflix_play"
@@ -86,24 +99,39 @@ def recognize_extended(text):
                 if episode.group(2):
                     arguments["season"] = int(episode.group(2))
         return provider, tool, arguments, "playback_requested", slots.get("target")
-    if intent in ("KoreanGoogleTVOpenApp", "KoreanGoogleTVTargetOpenApp", "KoreanGoogleTVStopApp"):
+    if intent in ("KoreanGoogleTVOpenApp", "KoreanGoogleTVTargetOpenApp", "KoreanGoogleTVStopApp", "KoreanGoogleTVTargetStopApp"):
         name = slots["app"].strip()
         name = {"유튜브": "YouTube", "넷플릭스": "Netflix"}.get(name.casefold(), name)
-        stop = intent == "KoreanGoogleTVStopApp"
-        return "assist_google_tv_apps", "assist_google_tv__stop_app" if stop else "assist_google_tv__open_app", {"app_name": name}, "app_stop_requested" if stop else "app_launch_requested", slots.get("target")
-    if intent == "KoreanGoogleTVInput":
+        stop = intent in ("KoreanGoogleTVStopApp", "KoreanGoogleTVTargetStopApp")
+        return "assist_google_tv_apps", "assist_google_tv__stop_app" if stop else "assist_google_tv__open_app", {"app_name": name}, "app_stop_requested" if stop else "app_launch_requested", target
+    if intent in ("KoreanGoogleTVInput", "KoreanGoogleTVTargetInput", "KoreanGoogleTVLive"):
+        if intent == "KoreanGoogleTVLive":
+            return "assist_google_tv_apps", "assist_google_tv__select_input", {"input": "live_tv"}, "input_selected", None
         value = slots["input"]
         if not re.fullmatch(r"(?:HDMI\s*[1-9][0-9]*|AV|TV|생방송)", value, re.I):
             return None
         value = "live_tv" if value == "생방송" else re.sub(r"\s+", " ", value.upper()).strip()
-        return "assist_google_tv_apps", "assist_google_tv__select_input", {"input": value}, "input_selected", None
+        return "assist_google_tv_apps", "assist_google_tv__select_input", {"input": value}, "input_selected", target
     return None
+
+
+# Treat spoken TV and 티비 as equivalent only in TV target labels.
+# Related files: local_tools.py, tests/test_google_tv.py.
+def _tv_label_variants(label):
+    variants = [label]
+    if re.search(r"티비(?=$|\s)", label):
+        variants.append(re.sub(r"티비(?=$|\s)", "TV", label))
+    elif re.search(r"(?i)tv(?=$|\s)", label):
+        variants.append(re.sub(r"(?i)tv(?=$|\s)", "티비", label))
+    return tuple(dict.fromkeys(variants))
 
 
 # Resolve correction only within currently eligible targets, preserving exact out-of-scope matches.
 # Related files: local_tools.py, correction.py, tests/test_google_tv.py.
 def _matching_eligible(label, snapshot, domains, allowed, options):
-    exact = matching_local_targets(label, snapshot, domains)
+    variants = _tv_label_variants(label)
+    exact = list({target.identity: target for variant in variants
+                  for target in matching_local_targets(variant, snapshot, domains)}.values())
     if exact:
         return [target for target in exact if target.identity in allowed]
     scoped = [target for target in snapshot if target.kind == "area" or target.identity in allowed]
@@ -127,7 +155,9 @@ def _matching_eligible(label, snapshot, domains, allowed, options):
             return []
         return [target for target in scoped if target.kind == "name" and target.area_id == matching_areas[0].identity
                 and domains.intersection(target.domains)]
-    return corrected_local_targets(label, scoped, domains, options)
+    corrected = {target.identity: target for variant in variants
+                 for target in corrected_local_targets(variant, scoped, domains, options)}
+    return list(corrected.values()) if len(corrected) == 1 else []
 
 
 # Match a spoken TV against the provider's configured device before app control.
@@ -149,7 +179,8 @@ def _matches_configured_tv(hass, label, targets, options):
         eligible.update(target.identity for target in snapshot if target.kind == "name"
                         and (entry := registry.async_get(target.identity)) is not None
                         and entry.device_id == device_id)
-    exact = matching_local_targets(label, snapshot, domains)
+    exact = list({target.identity: target for variant in _tv_label_variants(label)
+                  for target in matching_local_targets(variant, snapshot, domains)}.values())
     if exact and any(target.identity not in eligible for target in exact):
         return False
     matches = _matching_eligible(label, snapshot, domains, eligible, options)
