@@ -149,6 +149,62 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(latest_with_target[4], "거실 TV")
         self.assertEqual(router.recognize_extended("유튜브에서 음악 틀어줘")[4], None)
 
+    # Override generic media search only for explicit TV app requests.
+    # Related files: sentences/ko/google_tv/, conversation.py.
+    def test_named_tv_app_launch_intents(self):
+        for text, app in (("거실 티비에 넷플릭스 틀어 줘", "Netflix"),
+                          ("거실 티비에서 유튜브를 켜줘", "YouTube"),
+                          ("거실 티비로 넷플릭스 열어줘", "Netflix")):
+            with self.subTest(text=text):
+                recognized = router.recognize_extended(text)
+                self.assertEqual(recognized, ("assist_google_tv_apps", "assist_google_tv__open_app",
+                                              {"app_name": app}, "app_launch_requested", "거실 티비"))
+        self.assertIsNone(router.recognize_extended("거실 티비에 음악 틀어줘"))
+        self.assertEqual(router.recognize_extended("거실 티비에서 넷플릭스로 작품 틀어줘")[1],
+                         "assist_google_tv__netflix_play")
+
+    async def test_named_tv_app_dispatch_requires_matching_configured_tv(self):
+        call = AsyncMock(return_value={"status": "app_launch_requested"})
+        request = types.SimpleNamespace(text="거실 티비에 넷플릭스 틀어 줘")
+        with patch.object(router, "async_call_local_tool", call), patch.object(router, "_matches_configured_tv", return_value=True) as match:
+            self.assertIn("요청", await router.async_google_tv_response(hass, request, list))
+            self.assertEqual(match.call_args.args[1], "거실 티비")
+            self.assertEqual(call.await_args.args[2:], ("assist_google_tv_apps", "assist_google_tv__open_app", {"app_name": "Netflix"}))
+        call.reset_mock()
+        with patch.object(router, "async_call_local_tool", call), patch.object(router, "_matches_configured_tv", return_value=False):
+            self.assertIn("확인하지 못했어요", await router.async_google_tv_response(hass, request, list))
+            call.assert_not_awaited()
+
+    def test_configured_tv_target_matching_and_collisions(self):
+        modules = {name: types.ModuleType(name) for name in (
+            "homeassistant", "homeassistant.helpers", "homeassistant.helpers.entity_registry",
+            "custom_components.assist_google_tv", "custom_components.assist_google_tv.const")}
+        for module in modules.values():
+            module.__path__ = []
+        constants = modules["custom_components.assist_google_tv.const"]
+        constants.DOMAIN, constants.CONF_TV_ENTITY_ID = "assist_google_tv", "tv_entity_id"
+        entries = {"remote.tv": types.SimpleNamespace(device_id="living"),
+                   "media_player.tv": types.SimpleNamespace(device_id="living"),
+                   "remote.other": types.SimpleNamespace(device_id="bedroom")}
+        modules["homeassistant.helpers.entity_registry"].async_get = lambda _hass: types.SimpleNamespace(async_get=entries.get)
+        test_hass = types.SimpleNamespace(data={"assist_google_tv": {"tv_entity_id": "remote.tv"}})
+        snapshot = [correction.Target("name", "remote.tv", ("거실 리모컨",), frozenset({"remote"})),
+                    correction.Target("name", "media_player.tv", ("거실 티비",), frozenset({"media_player"})),
+                    correction.Target("name", "remote.other", ("안방 티비",), frozenset({"remote"}))]
+        with patch.dict(sys.modules, modules):
+            self.assertTrue(router._matches_configured_tv(test_hass, "거실 티비", lambda: snapshot, {}))
+            self.assertFalse(router._matches_configured_tv(test_hass, "안방 티비", lambda: snapshot, {}))
+            snapshot.append(correction.Target("name", "remote.other", ("거실 티비",), frozenset({"remote"})))
+            self.assertFalse(router._matches_configured_tv(test_hass, "거실 티비", lambda: snapshot, {}))
+            scoped = [correction.Target("area", "living", ("거실",)),
+                      correction.Target("name", "remote.tv", ("티비",), frozenset({"remote"}), area_id="living")]
+            options = {settings.MASTER: True, settings.AREA: True, settings.AREA_THRESHOLD: 70}
+            self.assertTrue(router._matches_configured_tv(test_hass, "거살 티비", lambda: scoped, options))
+            self.assertFalse(router._matches_configured_tv(test_hass, "거살 티비", lambda: scoped,
+                                                           {**options, settings.AREA: False}))
+            test_hass.data["assist_google_tv"].clear()
+            self.assertFalse(router._matches_configured_tv(test_hass, "거실 티비", lambda: snapshot, {}))
+
     async def test_playback_dispatch_and_ambiguous_target(self):
         original = router._playback_targets
         self.addCleanup(setattr, router, "_playback_targets", original)

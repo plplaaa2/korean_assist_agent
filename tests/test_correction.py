@@ -194,6 +194,21 @@ class CorrectionTests(IsolatedAsyncioTestCase):
         self.local.async_debug_recognize = AsyncMock(side_effect=lambda message: previews.get(message.text))
         return await self.agent._async_check_correction(_ConversationInput(original), self.local)
 
+    # Keep selected Google TV requests ahead of the default media intent.
+    # Related files: conversation.py, google_tv.py, sentences/ko/google_tv/.
+    async def test_selected_google_tv_response_precedes_default_agent(self):
+        self.agent.entry.options = {"local_tool_providers": ["assist_google_tv"]}
+        tv = AsyncMock(return_value="Google TV에 요청했어요.")
+        default = AsyncMock()
+        chat_log = SimpleNamespace(conversation_id="test", content=[], turn_start=0)
+        with patch.object(agent_module, "async_weather_response", AsyncMock(return_value=None)), \
+             patch.object(agent_module, "async_google_tv_response", tv), \
+             patch.object(agent_module.conversation, "async_converse", default):
+            result = await self.agent._async_handle_message(_ConversationInput("거실 티비에 넷플릭스 틀어 줘"), chat_log)
+        self.assertEqual(result.response.speech["plain"]["speech"], "Google TV에 요청했어요.")
+        tv.assert_awaited_once()
+        default.assert_not_awaited()
+
     # Exercise weather fallback and follow-up through the conversation agent.
     # Related files: conversation.py, weather.py.
     async def test_llm_weather_failure_preserves_question_and_followup(self):

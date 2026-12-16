@@ -86,11 +86,11 @@ def recognize_extended(text):
                 if episode.group(2):
                     arguments["season"] = int(episode.group(2))
         return provider, tool, arguments, "playback_requested", slots.get("target")
-    if intent in ("KoreanGoogleTVOpenApp", "KoreanGoogleTVStopApp"):
+    if intent in ("KoreanGoogleTVOpenApp", "KoreanGoogleTVTargetOpenApp", "KoreanGoogleTVStopApp"):
         name = slots["app"].strip()
         name = {"유튜브": "YouTube", "넷플릭스": "Netflix"}.get(name.casefold(), name)
         stop = intent == "KoreanGoogleTVStopApp"
-        return "assist_google_tv_apps", "assist_google_tv__stop_app" if stop else "assist_google_tv__open_app", {"app_name": name}, "app_stop_requested" if stop else "app_launch_requested", None
+        return "assist_google_tv_apps", "assist_google_tv__stop_app" if stop else "assist_google_tv__open_app", {"app_name": name}, "app_stop_requested" if stop else "app_launch_requested", slots.get("target")
     if intent == "KoreanGoogleTVInput":
         value = slots["input"]
         if not re.fullmatch(r"(?:HDMI\s*[1-9][0-9]*|AV|TV|생방송)", value, re.I):
@@ -128,6 +128,32 @@ def _matching_eligible(label, snapshot, domains, allowed, options):
         return [target for target in scoped if target.kind == "name" and target.area_id == matching_areas[0].identity
                 and domains.intersection(target.domains)]
     return corrected_local_targets(label, scoped, domains, options)
+
+
+# Match a spoken TV against the provider's configured device before app control.
+# Related files: conversation.py, local_tools.py, assist_google_tv/app_tools.py, tests/test_google_tv.py.
+def _matches_configured_tv(hass, label, targets, options):
+    from homeassistant.helpers import entity_registry
+    from custom_components.assist_google_tv.const import CONF_TV_ENTITY_ID, DOMAIN
+
+    configured = hass.data.get(DOMAIN, {}).get(CONF_TV_ENTITY_ID)
+    if not isinstance(configured, str) or not configured:
+        return False
+    registry = entity_registry.async_get(hass)
+    configured_entry = registry.async_get(configured)
+    device_id = configured_entry.device_id if configured_entry else None
+    snapshot = targets()
+    domains = frozenset({"remote", "media_player"})
+    eligible = {configured}
+    if device_id:
+        eligible.update(target.identity for target in snapshot if target.kind == "name"
+                        and (entry := registry.async_get(target.identity)) is not None
+                        and entry.device_id == device_id)
+    exact = matching_local_targets(label, snapshot, domains)
+    if exact and any(target.identity not in eligible for target in exact):
+        return False
+    matches = _matching_eligible(label, snapshot, domains, eligible, options)
+    return bool(matches) and all(target.identity in eligible for target in matches)
 
 
 # Find a single exposed and authorized compatible target for playback.
@@ -230,6 +256,11 @@ async def async_google_tv_response(hass, request, targets, question=None, *, opt
     try:
         if extended:
             provider, tool, arguments, expected_status, target_label = extended
+            # Never route an explicit TV name to the provider's different configured TV.
+            # Related files: sentences/ko/google_tv/, assist_google_tv/app_tools.py.
+            if provider == "assist_google_tv_apps" and target_label:
+                if not _matches_configured_tv(hass, target_label, targets, options):
+                    return response("google_tv", "unavailable")
             if provider in ("assist_google_tv", "assist_google_tv_netflix"):
                 pending = question if continuing else None
                 playback_targets = await _playback_targets(

@@ -30,6 +30,11 @@ intents:
       - sentences:
           - "{tv_target:target}에서 (넷플릭스|netflix)(에서|로) {tv_title:title} <play>"
           - "(넷플릭스|netflix)(에서|로) {tv_title:title} <play>"
+  # Recognize explicit TV app launches before generic media search; related: google_tv.py.
+  KoreanGoogleTVTargetOpenApp:
+    data:
+      - sentences:
+          - "{tv_target:target}(에|에서|으로|로) {tv_streaming_app:app}[을|를] [앱] (틀어|켜|열어|실행해|실행)<ending>"
   KoreanGoogleTVOpenApp:
     data:
       - sentences:
@@ -53,5 +58,9 @@ lists:
     wildcard: true
   tv_app:
     wildcard: true
+  tv_streaming_app:
+    values:
+      - {in: "(넷플릭스|netflix)", out: Netflix}
+      - {in: "(유튜브|youtube)", out: YouTube}
   tv_input:
     wildcard: true
