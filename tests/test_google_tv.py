@@ -212,20 +212,44 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
             module.__path__ = []
         constants = modules["custom_components.assist_google_tv.const"]
         constants.DOMAIN, constants.CONF_TV_ENTITY_ID = "assist_google_tv", "tv_entity_id"
-        entry = types.SimpleNamespace(device_id="living")
+        entries = {"media_player.tv": types.SimpleNamespace(device_id="adb_device"),
+                   "media_player.cast": types.SimpleNamespace(device_id="cast_device"),
+                   "remote.other": types.SimpleNamespace(device_id="bedroom")}
         modules["homeassistant.helpers.entity_registry"].async_get = lambda _hass: types.SimpleNamespace(
-            async_get=lambda entity_id: entry if entity_id == "media_player.tv" else None)
+            async_get=entries.get)
         test_hass = types.SimpleNamespace(async_add_executor_job=_executor,
                                           data={"assist_google_tv": {"tv_entity_id": "media_player.tv"}})
         snapshot = [correction.Target("area", "living", ("거실",)),
                     correction.Target("name", "media_player.tv", ("거실 TV", "TV"),
-                                      frozenset({"media_player"}), area_id="living")]
+                                      frozenset({"media_player"}), area_id="living"),
+                    correction.Target("name", "media_player.cast", ("거실 TV",),
+                                      frozenset({"media_player"}), area_id="living"),
+                    correction.Target("name", "remote.other", ("안방 TV",),
+                                      frozenset({"remote"}), area_id="bedroom")]
         call = AsyncMock(return_value={"status": "app_launch_requested"})
         request = types.SimpleNamespace(text="거실 티비에 넷플릭스 앱 틀어 줘")
         options = {settings.MASTER: True, settings.NAME_THRESHOLD: 50, settings.AREA_THRESHOLD: 65}
         with patch.dict(sys.modules, modules), patch.object(router, "async_call_local_tool", call):
             self.assertIn("요청", await router.async_google_tv_response(test_hass, request, lambda: snapshot, options=options))
             self.assertEqual(call.await_args.args[2:], ("assist_google_tv_apps", "assist_google_tv__open_app", {"app_name": "Netflix"}))
+            call.assert_awaited_once()
+            call.reset_mock()
+            request.text = "거실 티브비에 넷플릭스 켜 줘"
+            self.assertIn("요청", await router.async_google_tv_response(test_hass, request, lambda: snapshot, options=options))
+            self.assertEqual(call.await_args.args[2:], ("assist_google_tv_apps", "assist_google_tv__open_app", {"app_name": "Netflix"}))
+            call.reset_mock()
+            self.assertIn("확인하지 못했어요", await router.async_google_tv_response(
+                test_hass, request, lambda: snapshot, options={**options, settings.NAME: False}))
+            call.assert_not_awaited()
+            self.assertIn("확인하지 못했어요", await router.async_google_tv_response(
+                test_hass, request, lambda: snapshot, options={**options, settings.NAME_THRESHOLD: 70}))
+            call.assert_not_awaited()
+            self.assertIn("확인하지 못했어요", await router.async_google_tv_response(
+                test_hass, request, lambda: snapshot, options={**options, settings.MASTER: False}))
+            call.assert_not_awaited()
+            request.text = "안방 티비에 넷플릭스 앱 켜 줘"
+            self.assertIn("확인하지 못했어요", await router.async_google_tv_response(test_hass, request, lambda: snapshot, options=options))
+            call.assert_not_awaited()
 
     def test_configured_tv_target_matching_and_collisions(self):
         modules = {name: types.ModuleType(name) for name in (
@@ -247,7 +271,7 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(router._matches_configured_tv(test_hass, "거실 티비", lambda: snapshot, {}))
             self.assertFalse(router._matches_configured_tv(test_hass, "안방 티비", lambda: snapshot, {}))
             snapshot.append(correction.Target("name", "remote.other", ("거실 티비",), frozenset({"remote"})))
-            self.assertFalse(router._matches_configured_tv(test_hass, "거실 티비", lambda: snapshot, {}))
+            self.assertTrue(router._matches_configured_tv(test_hass, "거실 티비", lambda: snapshot, {}))
             scoped = [correction.Target("area", "living", ("거실",)),
                       correction.Target("name", "remote.tv", ("티비",), frozenset({"remote"}), area_id="living")]
             options = {settings.MASTER: True, settings.AREA: True, settings.AREA_THRESHOLD: 70}
@@ -259,7 +283,7 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(router._matches_configured_tv(test_hass, "거실 티비", lambda: reported, options))
             self.assertTrue(router._matches_configured_tv(test_hass, "거실 티비", lambda: reported, {}))
             reported.append(correction.Target("name", "remote.other", ("거실 티비",), frozenset({"remote"}), area_id="living"))
-            self.assertFalse(router._matches_configured_tv(test_hass, "거실 티비", lambda: reported, options))
+            self.assertTrue(router._matches_configured_tv(test_hass, "거실 티비", lambda: reported, options))
             test_hass.data["assist_google_tv"].clear()
             self.assertFalse(router._matches_configured_tv(test_hass, "거실 티비", lambda: snapshot, {}))
 

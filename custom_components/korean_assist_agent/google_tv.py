@@ -2,7 +2,7 @@
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 
@@ -155,8 +155,17 @@ def _matching_eligible(label, snapshot, domains, allowed, options):
             return []
         return [target for target in scoped if target.kind == "name" and target.area_id == matching_areas[0].identity
                 and domains.intersection(target.domains)]
-    corrected = {target.identity: target for variant in variants
-                 for target in corrected_local_targets(variant, scoped, domains, options)}
+    # Score spoken TV aliases with existing name settings instead of hard-coding recognition errors.
+    # Related files: local_tools.py, correction.py, tests/test_google_tv.py.
+    original = {target.identity: target for target in scoped}
+    scoring_targets = [
+        replace(target, labels=tuple(dict.fromkeys(
+            alias for name in target.labels if isinstance(name, str) for alias in _tv_label_variants(name)
+        ))) if target.kind == "name" else target
+        for target in scoped
+    ]
+    corrected = {target.identity: original[target.identity] for variant in variants
+                 for target in corrected_local_targets(variant, scoring_targets, domains, options)}
     return list(corrected.values()) if len(corrected) == 1 else []
 
 
@@ -179,10 +188,8 @@ def _matches_configured_tv(hass, label, targets, options):
         eligible.update(target.identity for target in snapshot if target.kind == "name"
                         and (entry := registry.async_get(target.identity)) is not None
                         and entry.device_id == device_id)
-    exact = list({target.identity: target for variant in _tv_label_variants(label)
-                  for target in matching_local_targets(variant, snapshot, domains)}.values())
-    if exact and any(target.identity not in eligible for target in exact):
-        return False
+    # The configured provider target wins over matching Cast or Remote entities on other registry devices.
+    # Related files: assist_google_tv/app_tools.py, tests/test_google_tv.py.
     matches = _matching_eligible(label, snapshot, domains, eligible, options)
     return bool(matches) and all(target.identity in eligible for target in matches)
 
