@@ -125,8 +125,8 @@ _SCENE_TEMPLATES = {
 }
 
 
-# Check whether any unverified similarity score falls between 40 and threshold.
-# Related file: correction.py.
+# Retry weak matches and rejected correction previews without executing either command.
+# Related files: correction.py, tests/test_correction.py.
 def _needs_similarity_retry(diagnostics: dict[str, object] | None) -> bool:
     if not isinstance(diagnostics, dict):
         return False
@@ -147,7 +147,8 @@ def _needs_similarity_retry(diagnostics: dict[str, object] | None) -> bool:
         if (
             isinstance(top, int)
             and isinstance(threshold, int)
-            and _TARGET_RETRY_MIN_SCORE < top < threshold
+            and top > _TARGET_RETRY_MIN_SCORE
+            and (top < threshold or entry.get("intent_preview") == "unverified")
         ):
             return True
     return False
