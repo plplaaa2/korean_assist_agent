@@ -1,6 +1,7 @@
 home: "홈 화면으로 이동을 요청했어요."
 shutdown: "TV 완전 종료를 요청했어요."
 standby: "TV 대기 모드를 요청했어요."
+wake: "TV 켜기를 요청했어요."
 requested: "Google TV에 요청했어요."
 shutdown_pending: "TV 완전 종료가 이미 요청됐어요."
 ask_target: "어느 TV에서 재생할까요?"

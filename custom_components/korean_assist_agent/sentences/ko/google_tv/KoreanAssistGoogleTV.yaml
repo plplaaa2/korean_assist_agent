@@ -15,6 +15,15 @@ intents:
       - sentences:
           - "<tv>[를|을] 완전(히|하게) (꺼|종료해|종료)<ending>"
           - "<tv>[를|을] 완전 (꺼|종료해|종료)<ending>"
+  # Route TV wake requests to the configured ADB target; related: google_tv.py.
+  KoreanGoogleTVWake:
+    data:
+      - sentences:
+          - "<tv>[를|을] (켜|켜기|전원 켜|전원을 켜)<ending>"
+  KoreanGoogleTVTargetWake:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)[를|을] (켜|켜기|전원 켜|전원을 켜)<ending>"
   KoreanGoogleTVStandby:
     data:
       - sentences:

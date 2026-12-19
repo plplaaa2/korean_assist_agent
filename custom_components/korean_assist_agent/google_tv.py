@@ -23,6 +23,7 @@ _SENTENCES = Path(__file__).parent / "sentences" / "ko" / "google_tv" / "KoreanA
 _COMMANDS = {
     "KoreanGoogleTVHome": ("assist_google_tv__go_home", "home"),
     "KoreanGoogleTVShutdown": ("assist_google_tv__shutdown_tv", "shutdown"),
+    "KoreanGoogleTVWake": ("assist_google_tv__turn_on_tv", "wake"),
     "KoreanGoogleTVStandby": ("assist_google_tv__turn_off_tv", "standby"),
 }
 
@@ -72,12 +73,13 @@ def recognize_extended(text, app_names=()):
     # Keep named TV commands scoped to the configured provider target.
     # Related files: sentences/ko/google_tv/, tests/test_google_tv.py.
     target = slots.get("target")
-    if target and intent in ("KoreanGoogleTVTargetHome", "KoreanGoogleTVTargetShutdown", "KoreanGoogleTVTargetStandby", "KoreanGoogleTVTargetStopApp", "KoreanGoogleTVTargetInput", "KoreanGoogleTVTargetOpenNamedApp"):
+    if target and intent in ("KoreanGoogleTVTargetHome", "KoreanGoogleTVTargetShutdown", "KoreanGoogleTVTargetStandby", "KoreanGoogleTVTargetWake", "KoreanGoogleTVTargetStopApp", "KoreanGoogleTVTargetInput", "KoreanGoogleTVTargetOpenNamedApp"):
         target = f"{target} TV"
     target_commands = {
         "KoreanGoogleTVTargetHome": ("assist_google_tv__go_home", "home_navigation_requested"),
         "KoreanGoogleTVTargetShutdown": ("assist_google_tv__shutdown_tv", "shutdown_requested"),
         "KoreanGoogleTVTargetStandby": ("assist_google_tv__turn_off_tv", "standby_requested"),
+        "KoreanGoogleTVTargetWake": ("assist_google_tv__turn_on_tv", "wake_requested"),
     }
     if intent in target_commands:
         tool, status = target_commands[intent]
@@ -389,6 +391,7 @@ async def async_google_tv_response(hass, request, targets, question=None, *, opt
                 "assist_google_tv__go_home": "home_navigation_requested",
                 "assist_google_tv__shutdown_tv": "shutdown_requested",
                 "assist_google_tv__turn_off_tv": "standby_requested",
+                "assist_google_tv__turn_on_tv": "wake_requested",
             }[tool]
         result = await async_call_local_tool(hass, request, provider, tool, arguments)
         data = getattr(result, "data", result)

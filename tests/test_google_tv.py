@@ -110,6 +110,7 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
 
     def test_recognizes_only_explicit_commands(self):
         self.assertEqual(router.recognize_google_tv("구글 TV 홈으로 가줘")[0], "assist_google_tv__go_home")
+        self.assertEqual(router.recognize_google_tv("구글 티비 켜 줘")[0], "assist_google_tv__turn_on_tv")
         self.assertEqual(router.recognize_google_tv("TV 꺼줘")[0], "assist_google_tv__turn_off_tv")
         self.assertEqual(router.recognize_google_tv("TV 완전히 꺼줘")[0], "assist_google_tv__shutdown_tv")
         for text in ("거실 TV 꺼줘", "TV 앱 꺼줘", "TV 완전히 켜줘", "라디오 꺼줘"):
@@ -123,6 +124,26 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call.await_args.args[1:], (request, "assist_google_tv_apps", "assist_google_tv__go_home", {}))
         call.return_value = {"status": "unexpected"}
         self.assertIn("처리하지 못했어요", await router.async_google_tv_response(hass, request, list))
+
+    # Preserve the configured target for named wake requests and reject mismatches.
+    # Related files: google_tv.py, sentences/ko/google_tv/.
+    async def test_wake_dispatch_and_named_target_validation(self):
+        call = AsyncMock(return_value={"status": "wake_requested"})
+        request = types.SimpleNamespace(text="구글 티비 켜 줘")
+        with patch.object(router, "async_call_local_tool", call):
+            self.assertIn("켜기", await router.async_google_tv_response(hass, request, list))
+            self.assertEqual(call.await_args.args[2:], ("assist_google_tv_apps", "assist_google_tv__turn_on_tv", {}))
+            call.reset_mock()
+            request.text = "거실 TV 켜줘"
+            with patch.object(router, "_matches_configured_tv", return_value=False):
+                self.assertIn("확인하지 못했어요", await router.async_google_tv_response(hass, request, list))
+                call.assert_not_awaited()
+            with patch.object(router, "_matches_configured_tv", return_value=True) as matches:
+                self.assertIn("요청", await router.async_google_tv_response(hass, request, list))
+                self.assertEqual(matches.call_args.args[1], "거실 TV")
+                self.assertEqual(call.await_args.args[3], "assist_google_tv__turn_on_tv")
+            call.return_value = {"status": "unexpected"}
+            self.assertIn("처리하지 못했어요", await router.async_google_tv_response(hass, request, list))
 
     async def test_duplicate_shutdown_and_provider_failure(self):
         call = AsyncMock(return_value={"status": "shutdown_already_requested"})
