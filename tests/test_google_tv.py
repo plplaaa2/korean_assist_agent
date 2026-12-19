@@ -62,6 +62,12 @@ hass = types.SimpleNamespace(async_add_executor_job=_executor)
 
 
 class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.actual_app_resolver = router._configured_app_name
+        self.actual_app_labels = router._configured_app_labels
+        self.enterContext(patch.object(router, "_configured_app_name", side_effect=lambda _hass, name: name))
+        self.enterContext(patch.object(router, "_configured_app_labels", return_value=("Plex", "Spotify", "스포티파이")))
+
     def test_target_correction_respects_settings_scope_and_ambiguity(self):
         area = correction.Target("area", "living", ("거실",))
         tv = correction.Target("name", "remote.tv", ("텔레비전",), frozenset({"remote"}), area_id="living")
@@ -92,8 +98,8 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         router.async_call_local_tool = call
         request = types.SimpleNamespace(text="넷플릭스에서 장송의 프리렌 재생해줄래")
         recognize = router.recognize_extended
-        def miss_original(text):
-            return None if text == request.text else recognize(text)
+        def miss_original(text, app_names=()):
+            return None if text == request.text else recognize(text, app_names)
         with patch.object(router, "recognize_extended", side_effect=miss_original):
             self.assertIsNone(await router.async_google_tv_response(hass, request, list, options={settings.MASTER: False}))
             self.assertIsNone(await router.async_google_tv_response(hass, request, list, options={settings.MASTER: True, settings.SPACING: False}))
@@ -166,6 +172,84 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(router.recognize_extended("거실 티비에 음악 틀어줘"))
         self.assertEqual(router.recognize_extended("거실 티비에서 넷플릭스로 작품 틀어줘")[1],
                          "assist_google_tv__netflix_play")
+
+    # Keep app names separate from search terms and support configured custom apps.
+    # Related files: google_tv.py, sentences/ko/google_tv/.
+    def test_configured_app_voice_forms(self):
+        for text, app, action, target in (
+            ("거실 티비에 스포티파이 틀어줘", "Spotify", "assist_google_tv__open_app", "거실 티비"),
+            ("거실 TV에 코디 켜줘", "Kodi", "assist_google_tv__open_app", "거실 TV"),
+            ("거실 TV에 스마트튜브 켜줘", "SmartTube", "assist_google_tv__open_app", "거실 TV"),
+            ("거실 TV에 Plex 앱 켜줘", "Plex", "assist_google_tv__open_app", "거실 TV"),
+            ("Plex 앱 열어줘", "Plex", "assist_google_tv__open_app", None),
+            ("Plex 앱 꺼줘", "Plex", "assist_google_tv__stop_app", None),
+            ("거실 TV에서 Plex 앱 닫아줘", "Plex", "assist_google_tv__stop_app", "거실 TV"),
+        ):
+            with self.subTest(text=text):
+                result = router.recognize_extended(text)
+                self.assertIsNotNone(result)
+                self.assertEqual((result[1], result[2], result[4]), (action, {"app_name": app}, target))
+        self.assertIsNone(router.recognize_extended("거실 티비에 음악 틀어줘"))
+        result = router.recognize_extended("거실 티비에서 넷플릭스로 작품 틀어줘")
+        self.assertEqual((result[1], result[2]), ("assist_google_tv__netflix_play", {"query": "작품"}))
+        dynamic = router.recognize_extended("거실 TV에 Plex 틀어줘", ("Plex",))
+        self.assertEqual((dynamic[1], dynamic[2], dynamic[4]), ("assist_google_tv__open_app", {"app_name": "Plex"}, "거실 TV"))
+        self.assertIsNone(router.recognize_extended("거실 TV에 음악 틀어줘", ("Plex",)))
+
+    def test_app_names_are_resolved_from_the_provider_allowlist(self):
+        modules = {name: types.ModuleType(name) for name in (
+            "custom_components.assist_google_tv", "custom_components.assist_google_tv.const",
+            "custom_components.assist_google_tv.app_tools")}
+        for module in modules.values():
+            module.__path__ = []
+        modules["custom_components.assist_google_tv.const"].DOMAIN = "assist_google_tv"
+        apps = [{"name": name, "launch": "configured"} for name in ("YouTube", "Spotify", "Kodi", "SmartTube", "Plex")]
+        modules["custom_components.assist_google_tv.app_tools"]._settings = lambda entry: ("adb", "media_player.tv", apps)
+        test_hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(async_entries=lambda domain: [object()]))
+        with patch.dict(sys.modules, modules):
+            for spoken, expected in (("유튜브", "YouTube"), ("스포티파이", "Spotify"), ("코디", "Kodi"),
+                                     ("스마트튜브", "SmartTube"), ("플렉스", "Plex"), ("plex", "Plex")):
+                with self.subTest(spoken=spoken):
+                    self.assertEqual(self.actual_app_resolver(test_hass, spoken), expected)
+            self.assertIsNone(self.actual_app_resolver(test_hass, "넷플릭스"))
+            apps.append({"name": "SPOTIFY", "launch": "other"})
+            self.assertIsNone(self.actual_app_resolver(test_hass, "spotify"))
+
+    async def test_unconfigured_app_is_not_called(self):
+        request = types.SimpleNamespace(text="거실 TV에 Plex 앱 켜줘")
+        call = AsyncMock()
+        with patch.object(router, "_configured_app_name", return_value=None), patch.object(router, "async_call_local_tool", call):
+            speech = await router.async_google_tv_response(hass, request, list)
+        self.assertIn("앱 설정", speech)
+        call.assert_not_awaited()
+
+    async def test_configured_custom_app_routes_through_provider_name(self):
+        modules = {name: types.ModuleType(name) for name in (
+            "custom_components.assist_google_tv", "custom_components.assist_google_tv.const",
+            "custom_components.assist_google_tv.app_tools")}
+        for module in modules.values():
+            module.__path__ = []
+        modules["custom_components.assist_google_tv.const"].DOMAIN = "assist_google_tv"
+        apps = [{"name": "Spotify", "launch": "package.one"}, {"name": "Plex", "launch": "package.two"}]
+        modules["custom_components.assist_google_tv.app_tools"]._settings = lambda entry: ("adb", "media_player.tv", apps)
+        test_hass = types.SimpleNamespace(async_add_executor_job=_executor,
+            config_entries=types.SimpleNamespace(async_entries=lambda domain: [object()]))
+        call = AsyncMock(return_value={"status": "app_launch_requested"})
+        request = types.SimpleNamespace(text="거실 티비에 스포티파이 틀어줘")
+        with patch.dict(sys.modules, modules), \
+             patch.object(router, "_configured_app_name", self.actual_app_resolver), \
+             patch.object(router, "_configured_app_labels", self.actual_app_labels), \
+             patch.object(router, "_matches_configured_tv", return_value=True), \
+             patch.object(router, "async_call_local_tool", call):
+            self.assertIn("요청", await router.async_google_tv_response(test_hass, request, list))
+            self.assertEqual(call.await_args.args[2:], ("assist_google_tv_apps", "assist_google_tv__open_app", {"app_name": "Spotify"}))
+            request.text = "거실 티비에 플렉스 틀어줘"
+            self.assertIn("요청", await router.async_google_tv_response(test_hass, request, list))
+            self.assertEqual(call.await_args.args[2:], ("assist_google_tv_apps", "assist_google_tv__open_app", {"app_name": "Plex"}))
+            call.reset_mock()
+            request.text = "거실 티비에 음악 틀어줘"
+            self.assertIsNone(await router.async_google_tv_response(test_hass, request, list))
+            call.assert_not_awaited()
 
     # Verify colloquial forms route to distinct playback, app, input and power tools.
     # Related file: sentences/ko/google_tv/KoreanAssistGoogleTV.yaml.

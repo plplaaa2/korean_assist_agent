@@ -59,6 +59,8 @@ YouTube·Netflix 재생에는 Assist Google TV에 설정된 TV를 우선 사용�
 
 로컬 Assist Google TV가 선택되어 있으면 “거실 TV에 넷플릭스 틀어줘”는 해당 TV의 넷플릭스 앱 실행으로 처리합니다. 말한 TV는 Assist Google TV에 설정된 TV와 일치해야 하며, 앱도 Assist Google TV에 설정되어 있어야 합니다. 같은 이름의 Cast나 Remote가 있어도 앱 제어는 Assist Google TV에 설정된 방식과 기기를 사용합니다. 기기 이름 교정을 켜면 “TV”와 “티비” 발음의 인식 오류도 설정된 유사도 기준으로 교정합니다.
 
+설정된 앱은 “거실 TV에 스포티파이 틀어줘” 또는 “Plex 앱 열어줘”처럼 실행할 수 있습니다. YouTube, Netflix, Spotify, Kodi, SmartTube, Plex는 한국어 이름도 인식합니다. 다른 앱은 Assist Google TV에 설정한 이름을 말하세요.
+
 “넷플릭스 앱 켜줘”, “거실 TV에서 유튜브 앱 닫아줘”, “TV 홈 화면으로 돌아가 줘”, “생방송 틀어줘”, “거실 TV 꺼줘”처럼 말할 수 있습니다. 앱 종료와 TV 대기는 구별하며, TV 완전 종료는 “TV 완전히 종료해 줘”처럼 명시해야 합니다.
 
 Google TV 재생 대상과 Cast 이름에는 STT 자동 교정과 영역·기기 이름 교정 설정이 적용됩니다. 동작 교정은 요청 끝의 어미를 보정하며, 검색할 작품명과 동작은 유지합니다. 후보가 모호하거나 제어 가능한 대상이 아니면 실행하지 않습니다.

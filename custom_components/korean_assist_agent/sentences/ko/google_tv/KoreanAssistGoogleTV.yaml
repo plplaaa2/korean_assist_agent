@@ -48,21 +48,36 @@ intents:
     data:
       - sentences:
           - "{tv_target:target}(에|에서|으로|로) {tv_streaming_app:app}[을|를] [앱] (틀어|켜|열어|실행해|실행)<ending>"
+  # Arbitrary configured apps require an explicit app marker to avoid capturing media searches.
+  KoreanGoogleTVTargetOpenConfiguredApp:
+    data:
+      - sentences:
+          - "{tv_target:target}(에|에서|으로|로) {tv_app:app} 앱[을|를] (틀어|켜|열어|실행해|실행)<ending>"
+  # An app marker can be omitted only for names in the current provider configuration.
+  KoreanGoogleTVTargetOpenNamedApp:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)(에|에서|으로|로) {tv_configured_app:app}[을|를] (틀어|켜|열어|실행해|실행)<ending>"
+          - "<tv>(에|에서) {tv_configured_app:app}[을|를] (틀어|켜|열어|실행해|실행)<ending>"
   KoreanGoogleTVOpenApp:
     data:
       - sentences:
           - "<tv> [에서] {tv_app:app} [앱|앱을] (열어|켜|실행해|실행)<ending>"
-          - "{tv_streaming_app:app} 앱[을|를] (열어|켜|실행해|실행)<ending>"
+          - "{tv_app:app} 앱[을|를] (열어|켜|실행해|실행)<ending>"
           - "{tv_streaming_app:app}[을|를] (틀어|켜|열어|실행해)<ending>"
-  KoreanGoogleTVStopApp:
-    data:
-      - sentences:
-          - "<tv> [에서] {tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
-          - "{tv_streaming_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
   KoreanGoogleTVTargetStopApp:
     data:
       - sentences:
           - "{tv_target:target} (티비|tv)[에서|의] {tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
+  KoreanGoogleTVTargetStopConfiguredApp:
+    data:
+      - sentences:
+          - "{tv_target:target}(에|에서|의) {tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
+  KoreanGoogleTVStopApp:
+    data:
+      - sentences:
+          - "<tv> [에서] {tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
+          - "{tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
   KoreanGoogleTVInput:
     data:
       - sentences:
@@ -91,5 +106,10 @@ lists:
     values:
       - {in: "(넷플릭스|netflix)", out: Netflix}
       - {in: "(유튜브|youtube)", out: YouTube}
+      - {in: "(스포티파이|spotify)", out: Spotify}
+      - {in: "(코디|kodi)", out: Kodi}
+      - {in: "(스마트튜브|smarttube)", out: SmartTube}
+  tv_configured_app:
+    values: []
   tv_input:
     wildcard: true

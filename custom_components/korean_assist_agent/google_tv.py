@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 from hassil import Intents, recognize
+from hassil.intents import TextSlotList
 
 from .correction import area_candidate, normalize_request_ending
 from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
@@ -48,21 +49,22 @@ def _load_intents():
         return Intents.from_dict(yaml.safe_load(file))
 
 
-def _recognize(text):
+def _recognize(text, app_names=()):
     """Recognize one complete Google TV request."""
-    return recognize(text, _load_intents())
+    slot_lists = {"tv_configured_app": TextSlotList.from_strings(app_names, allow_template=False)} if app_names else None
+    return recognize(text, _load_intents(), slot_lists=slot_lists)
 
 
-def recognize_google_tv(text):
+def recognize_google_tv(text, app_names=()):
     """Recognize a complete command without guessing an additional target."""
-    match = _recognize(text)
+    match = _recognize(text, app_names)
     return _COMMANDS.get(match.intent.name) if match else None
 
 
 # Parse explicit provider and action names and preserve any requested target.
 # Related files: conversation.py, tests/test_google_tv.py.
-def recognize_extended(text):
-    match = _recognize(text)
+def recognize_extended(text, app_names=()):
+    match = _recognize(text, app_names)
     if not match:
         return None
     intent = match.intent.name
@@ -70,7 +72,7 @@ def recognize_extended(text):
     # Keep named TV commands scoped to the configured provider target.
     # Related files: sentences/ko/google_tv/, tests/test_google_tv.py.
     target = slots.get("target")
-    if target and intent in ("KoreanGoogleTVTargetHome", "KoreanGoogleTVTargetShutdown", "KoreanGoogleTVTargetStandby", "KoreanGoogleTVTargetStopApp", "KoreanGoogleTVTargetInput"):
+    if target and intent in ("KoreanGoogleTVTargetHome", "KoreanGoogleTVTargetShutdown", "KoreanGoogleTVTargetStandby", "KoreanGoogleTVTargetStopApp", "KoreanGoogleTVTargetInput", "KoreanGoogleTVTargetOpenNamedApp"):
         target = f"{target} TV"
     target_commands = {
         "KoreanGoogleTVTargetHome": ("assist_google_tv__go_home", "home_navigation_requested"),
@@ -99,10 +101,10 @@ def recognize_extended(text):
                 if episode.group(2):
                     arguments["season"] = int(episode.group(2))
         return provider, tool, arguments, "playback_requested", slots.get("target")
-    if intent in ("KoreanGoogleTVOpenApp", "KoreanGoogleTVTargetOpenApp", "KoreanGoogleTVStopApp", "KoreanGoogleTVTargetStopApp"):
+    if intent in ("KoreanGoogleTVOpenApp", "KoreanGoogleTVTargetOpenApp", "KoreanGoogleTVTargetOpenConfiguredApp", "KoreanGoogleTVTargetOpenNamedApp", "KoreanGoogleTVStopApp", "KoreanGoogleTVTargetStopApp", "KoreanGoogleTVTargetStopConfiguredApp"):
         name = slots["app"].strip()
         name = {"유튜브": "YouTube", "넷플릭스": "Netflix"}.get(name.casefold(), name)
-        stop = intent in ("KoreanGoogleTVStopApp", "KoreanGoogleTVTargetStopApp")
+        stop = intent in ("KoreanGoogleTVStopApp", "KoreanGoogleTVTargetStopApp", "KoreanGoogleTVTargetStopConfiguredApp")
         return "assist_google_tv_apps", "assist_google_tv__stop_app" if stop else "assist_google_tv__open_app", {"app_name": name}, "app_stop_requested" if stop else "app_launch_requested", target
     if intent in ("KoreanGoogleTVInput", "KoreanGoogleTVTargetInput", "KoreanGoogleTVLive"):
         if intent == "KoreanGoogleTVLive":
@@ -113,6 +115,55 @@ def recognize_extended(text):
         value = "live_tv" if value == "생방송" else re.sub(r"\s+", " ", value.upper()).strip()
         return "assist_google_tv_apps", "assist_google_tv__select_input", {"input": value}, "input_selected", target
     return None
+
+
+# Read configured app names without copying provider configuration or credentials.
+# Related files: assist_google_tv/app_tools.py, sentences/ko/google_tv/, tests/test_google_tv.py.
+def _configured_apps(hass):
+    from custom_components.assist_google_tv.app_tools import _settings
+    from custom_components.assist_google_tv.const import DOMAIN
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if len(entries) != 1:
+        return ()
+    _, _, apps = _settings(entries[0])
+    return tuple(app["name"].strip() for app in apps)
+
+
+_APP_ALIASES = (
+    ("youtube", "유튜브"), ("netflix", "넷플릭스"), ("spotify", "스포티파이"),
+    ("kodi", "코디"), ("smarttube", "스마트튜브"), ("plex", "플렉스"),
+)
+
+
+# Resolve only a unique configured name; aliases are enabled for configured apps only.
+# Related files: assist_google_tv/app_tools.py, tests/test_google_tv.py.
+def _configured_app_name(hass, spoken):
+    names = _configured_apps(hass)
+    def key(value):
+        return "".join(value.casefold().split())
+    original = key(spoken)
+    exact = [name for name in names if key(name) == original]
+    if len(exact) == 1:
+        return exact[0]
+    if exact:
+        return None
+    aliases = next((group for group in _APP_ALIASES if original in group), ())
+    matching = [name for name in names if key(name) in aliases]
+    return matching[0] if len(matching) == 1 else None
+
+
+# Limit dynamic sentence options to the configured names and their known spoken forms.
+# Related files: sentences/ko/google_tv/, tests/test_google_tv.py.
+def _configured_app_labels(hass):
+    names = _configured_apps(hass)
+    labels = set(names)
+    for name in names:
+        key = "".join(name.casefold().split())
+        for group in _APP_ALIASES:
+            if key in group:
+                labels.update(group)
+    return tuple(sorted(labels))
 
 
 # Treat spoken TV and 티비 as equivalent only in TV target labels.
@@ -274,15 +325,20 @@ async def async_google_tv_response(hass, request, targets, question=None, *, opt
     options = options or {}
     if question and text in ("취소", "그만", "아니", "됐어", "그만해"):
         return response("google_tv", "cancelled")
-    command = await hass.async_add_executor_job(recognize_google_tv, text)
-    extended = await hass.async_add_executor_job(recognize_extended, text) if command is None else None
+    try:
+        app_labels = _configured_app_labels(hass)
+    except Exception as error:
+        _LOGGER.debug("Google TV app list unavailable (%s)", type(error).__name__)
+        app_labels = ()
+    command = await hass.async_add_executor_job(recognize_google_tv, text, app_labels)
+    extended = await hass.async_add_executor_job(recognize_extended, text, app_labels) if command is None else None
     # Retry only request-ending normalization; it leaves the action and all preceding slots intact.
     # Related files: correction.py, sentences/ko/google_tv/, tests/test_google_tv.py.
     if not command and not extended and options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(SPACING, SWITCH_DEFAULTS[SPACING]):
         normalized = normalize_request_ending(text)
         if normalized != text:
-            command = await hass.async_add_executor_job(recognize_google_tv, normalized)
-            extended = await hass.async_add_executor_job(recognize_extended, normalized) if command is None else None
+            command = await hass.async_add_executor_job(recognize_google_tv, normalized, app_labels)
+            extended = await hass.async_add_executor_job(recognize_extended, normalized, app_labels) if command is None else None
     continuing = bool(question and not command and not extended)
     if continuing:
         if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
@@ -294,6 +350,11 @@ async def async_google_tv_response(hass, request, targets, question=None, *, opt
     try:
         if extended:
             provider, tool, arguments, expected_status, target_label = extended
+            if provider == "assist_google_tv_apps" and "app_name" in arguments:
+                app_name = _configured_app_name(hass, arguments["app_name"])
+                if app_name is None:
+                    return response("google_tv", "app_unavailable")
+                arguments["app_name"] = app_name
             # Never route an explicit TV name to the provider's different configured TV.
             # Related files: sentences/ko/google_tv/, assist_google_tv/app_tools.py.
             if provider == "assist_google_tv_apps" and target_label:
