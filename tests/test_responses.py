@@ -9,11 +9,23 @@ from custom_components.korean_assist_agent import alarm, climate, history, respo
 
 
 class ResponseCatalogTests(TestCase):
+    # Recognize short silence commands separately from alarm cancellation.
+    # Related files: alarm.py, sentences/ko/alarm/KoreanAssistStopAlarm.yaml.
+    def test_alarm_stop_and_cancel_sentences(self):
+        for text in ("알람 꺼", "알람 꺼줘", "알람을 꺼줘", "알람 꺼주세요", "알람 꺼 주세요", "알람 멈춰"):
+            with self.subTest(text=text):
+                match = alarm._recognize_alarm(text)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.intent.name, "KoreanAssistStopAlarm")
+        match = alarm._recognize_alarm("알람 취소")
+        self.assertIsNotNone(match)
+        self.assertEqual(match.intent.name, "KoreanAssistCancelAlarm")
+
     def test_all_catalog_entries_are_text_and_formatable(self):
         from string import Formatter
 
         catalogs = responses.load_responses()
-        self.assertEqual(set(catalogs), {"alarm", "climate", "scheduled_control", "weather", "history", "radio"})
+        self.assertEqual(set(catalogs), {"alarm", "climate", "scheduled_control", "weather", "history", "radio", "google_tv"})
         for section, catalog in catalogs.items():
             for key, template in catalog.items():
                 with self.subTest(section=section, key=key):

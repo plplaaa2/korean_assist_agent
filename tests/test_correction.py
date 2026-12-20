@@ -20,7 +20,7 @@ from custom_components.korean_assist_agent.correction import (
     request_ending_candidates,
     timer_request_correction,
 )
-from custom_components.korean_assist_agent.settings import AREA, DEBUG, FALLBACK_AGENT, MASTER, NAME, SPACING
+from custom_components.korean_assist_agent.settings import AREA, DEBUG, FALLBACK_AGENT, MASTER, NAME, NAME_THRESHOLD, SPACING
 
 
 def recognition(name, slots, *, unmatched=None, targets=None):
@@ -161,7 +161,8 @@ class SpacingTests(TestCase):
 class CorrectionTests(IsolatedAsyncioTestCase):
     def setUp(self):
         self.agent = KoreanAssistAgent(SimpleNamespace(entry_id="test", options={MASTER: True, DEBUG: True}))
-        self.agent.hass = object()
+        # Run local sentence recognition in the test process. Related file: weather.py.
+        self.agent.hass = SimpleNamespace(async_add_executor_job=AsyncMock(side_effect=lambda fn, *args: fn(*args)))
         self.local = Mock(spec=DefaultAgent)
         self.areas = [
             SimpleNamespace(id="living_room", name="거실", aliases=["거실방"], floor_id="first"),
@@ -194,6 +195,21 @@ class CorrectionTests(IsolatedAsyncioTestCase):
         self.local.async_debug_recognize = AsyncMock(side_effect=lambda message: previews.get(message.text))
         return await self.agent._async_check_correction(_ConversationInput(original), self.local)
 
+    # Keep selected Google TV requests ahead of the default media intent.
+    # Related files: conversation.py, google_tv.py, sentences/ko/google_tv/.
+    async def test_selected_google_tv_response_precedes_default_agent(self):
+        self.agent.entry.options = {"local_tool_providers": ["assist_google_tv"]}
+        tv = AsyncMock(return_value="Google TV에 요청했어요.")
+        default = AsyncMock()
+        chat_log = SimpleNamespace(conversation_id="test", content=[], turn_start=0)
+        with patch.object(agent_module, "async_weather_response", AsyncMock(return_value=None)), \
+             patch.object(agent_module, "async_google_tv_response", tv), \
+             patch.object(agent_module.conversation, "async_converse", default):
+            result = await self.agent._async_handle_message(_ConversationInput("거실 티비에 넷플릭스 틀어 줘"), chat_log)
+        self.assertEqual(result.response.speech["plain"]["speech"], "Google TV에 요청했어요.")
+        tv.assert_awaited_once()
+        default.assert_not_awaited()
+
     # Exercise weather fallback and follow-up through the conversation agent.
     # Related files: conversation.py, weather.py.
     async def test_llm_weather_failure_preserves_question_and_followup(self):
@@ -224,6 +240,7 @@ class CorrectionTests(IsolatedAsyncioTestCase):
             agent_module.AlarmQuestion("질문", "alarm", {}, "time"),
             agent_module.ScheduleQuestion("질문", None, "target"),
             agent_module.RadioQuestion("질문"),
+            agent_module.GoogleTVQuestion("질문", "provider", "tool", {}, "status", "target", ("remote.tv",)),
             agent_module.HistoryQuestion("질문", "history", {}, "text"),
             agent_module.WeatherQuestion("질문", True),
         )
@@ -699,11 +716,11 @@ class CorrectionTests(IsolatedAsyncioTestCase):
         for options, candidate, expected in (
             ({}, verified, corrected),
             ({AREA: False}, verified, corrected),
-            ({SPACING: False}, verified, original),
+            ({SPACING: False}, verified, None),
             ({NAME: False}, verified, original),
             ({MASTER: False}, verified, original),
-            ({}, area_wide, original),
-            ({}, wrong_intent, original),
+            ({}, area_wide, None),
+            ({}, wrong_intent, None),
         ):
             with self.subTest(options=options, candidate=candidate):
                 self.agent.entry.options = {MASTER: True, **options}
@@ -714,9 +731,13 @@ class CorrectionTests(IsolatedAsyncioTestCase):
                     patch.object(agent_module.conversation, "async_converse", converse),
                     patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
                 ):
-                    await self.agent._async_handle_message(
+                    result = await self.agent._async_handle_message(
                         _ConversationInput(original), SimpleNamespace(conversation_id="test")
                     )
+                if expected is None:
+                    self.assertTrue(result.continue_conversation)
+                    converse.assert_not_awaited()
+                    continue
                 converse.assert_awaited_once()
                 self.assertEqual(converse.await_args.kwargs["text"], expected)
         area_preview.assert_not_awaited()
@@ -740,9 +761,8 @@ class CorrectionTests(IsolatedAsyncioTestCase):
             patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
         ):
             result = await self.agent._async_handle_message(_ConversationInput(original), log)
-        self.assertFalse(result.continue_conversation)
-        converse.assert_awaited_once()
-        self.assertEqual(converse.await_args.kwargs["text"], original)
+        self.assertTrue(result.continue_conversation)
+        converse.assert_not_awaited()
 
     async def test_action_correction_verifies_exact_split_name_in_the_same_area(self):
         original = "서재 등 켜 줘"
@@ -837,6 +857,45 @@ class CorrectionTests(IsolatedAsyncioTestCase):
                 )
         self.assertIs(result, original_result)
         converse.assert_awaited_once()
+
+    # Retry a rejected high-score device correction only once. Related file: conversation.py.
+    def test_retry_at_threshold_requires_a_rejected_preview(self):
+        details = {"top": 50, "threshold": 50}
+        self.assertFalse(agent_module._needs_similarity_retry(details))
+        details["intent_preview"] = "unverified"
+        self.assertTrue(agent_module._needs_similarity_retry(details))
+        self.assertFalse(agent_module._needs_similarity_retry({**details, "top": 40}))
+        self.assertFalse(agent_module._needs_similarity_retry({**details, "verified_area": True}))
+
+    async def test_rejected_vacuum_to_switch_preview_prompts_once(self):
+        self.agent.entry.options = {MASTER: True, NAME: True, NAME_THRESHOLD: 50}
+        self.targets.append(Target("name", "switch.pc", ("컴퓨터",), frozenset({"switch"})))
+        original = "컴터 켜 줘"
+        partial = recognition("HassVacuumStart", {}, unmatched={"name": "컴터 "})
+        corrected = recognition("HassTurnOn", {"name": "컴퓨터"}, targets={"switch.pc": True})
+        self.local.async_debug_recognize = AsyncMock(
+            side_effect=lambda message: corrected if message.text == "컴퓨터 켜줘" else partial
+        )
+        log = SimpleNamespace(conversation_id="test", content=[], turn_start=0)
+        log.async_add_assistant_content_without_tools = log.content.append
+        failed = intent.IntentResponse(language="ko")
+        failed.async_set_error(intent.IntentResponseErrorCode.NO_VALID_TARGETS, "실패")
+        converse = AsyncMock(return_value=agent_module.conversation.ConversationResult(failed, "test"))
+        with (
+            patch.object(agent_module.conversation, "async_converse", converse),
+            patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
+        ):
+            result = await self.agent._async_handle_message(_ConversationInput(original), log)
+            self.assertIn("컴퓨터 켜줘", [call.args[0].text for call in self.local.async_debug_recognize.await_args_list])
+            self.assertTrue(result.continue_conversation)
+            converse.assert_not_awaited()
+            log.turn_start = len(log.content)
+            result = await self.agent._async_handle_message(
+                _ConversationInput(original, conversation_id="test"), log
+            )
+        self.assertFalse(result.continue_conversation)
+        converse.assert_awaited_once()
+        self.assertEqual(converse.await_args.kwargs["text"], original)
 
     # Exercise similarity-gated retry without calling the local agent. Related file: conversation.py.
     async def test_similarity_between_40_and_threshold_prompts_retry_without_local_call(self):

@@ -1,0 +1,124 @@
+# Korean Google TV local intents; related: google_tv.py and tests/test_google_tv.py.
+language: ko
+intents:
+  KoreanGoogleTVHome:
+    data:
+      - sentences:
+          - "<tv> (홈으로|홈[ 화면][으로] (가|이동|돌아가))<ending>"
+          - "<tv> 홈[ 화면](으로|에) (가|이동해|돌아가)<ending>"
+  KoreanGoogleTVTargetHome:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)[의] 홈[ 화면](으로|에) (가|이동해|돌아가)<ending>"
+  KoreanGoogleTVShutdown:
+    data:
+      - sentences:
+          - "<tv>[를|을] 완전(히|하게) (꺼|종료해|종료)<ending>"
+          - "<tv>[를|을] 완전 (꺼|종료해|종료)<ending>"
+  # Route TV wake requests to the configured ADB target; related: google_tv.py.
+  KoreanGoogleTVWake:
+    data:
+      - sentences:
+          - "<tv>[를|을] (켜|켜기|전원 켜|전원을 켜)<ending>"
+  KoreanGoogleTVTargetWake:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)[를|을] (켜|켜기|전원 켜|전원을 켜)<ending>"
+  KoreanGoogleTVStandby:
+    data:
+      - sentences:
+          - "<tv>[를|을] (꺼|끄기|종료해|종료)<ending>"
+  KoreanGoogleTVTargetShutdown:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)[를|을] 완전(히|하게) (꺼|종료해|종료)<ending>"
+  KoreanGoogleTVTargetStandby:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)[를|을] (꺼|끄기|종료해|종료)<ending>"
+  KoreanGoogleTVYouTube:
+    data:
+      - sentences:
+          - "{tv_target:target}에서 (유튜브|youtube)(에서|로) {tv_title:title} <play>"
+          - "(유튜브|youtube)(에서|로) {tv_title:title} <play>"
+  # Keep the work title separate from the latest-episode particles; related: google_tv.py.
+  KoreanGoogleTVNetflixLatest:
+    data:
+      - sentences:
+          - "{tv_target:target}에서 (넷플릭스|netflix)(에서|로) {tv_title:title}[의] 최신(화|편|회)[을|를] <play>"
+          - "(넷플릭스|netflix)(에서|로) {tv_title:title}[의] 최신(화|편|회)[을|를] <play>"
+  KoreanGoogleTVNetflix:
+    data:
+      - sentences:
+          - "{tv_target:target}에서 (넷플릭스|netflix)(에서|로) {tv_title:title} <play>"
+          - "(넷플릭스|netflix)(에서|로) {tv_title:title} <play>"
+  # Recognize explicit TV app launches before generic media search; related: google_tv.py.
+  KoreanGoogleTVTargetOpenApp:
+    data:
+      - sentences:
+          - "{tv_target:target}(에|에서|으로|로) {tv_streaming_app:app}[을|를] [앱] (틀어|켜|열어|실행해|실행)<ending>"
+  # Arbitrary configured apps require an explicit app marker to avoid capturing media searches.
+  KoreanGoogleTVTargetOpenConfiguredApp:
+    data:
+      - sentences:
+          - "{tv_target:target}(에|에서|으로|로) {tv_app:app} 앱[을|를] (틀어|켜|열어|실행해|실행)<ending>"
+  # An app marker can be omitted only for names in the current provider configuration.
+  KoreanGoogleTVTargetOpenNamedApp:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)(에|에서|으로|로) {tv_configured_app:app}[을|를] (틀어|켜|열어|실행해|실행)<ending>"
+          - "<tv>(에|에서) {tv_configured_app:app}[을|를] (틀어|켜|열어|실행해|실행)<ending>"
+  KoreanGoogleTVOpenApp:
+    data:
+      - sentences:
+          - "<tv> [에서] {tv_app:app} [앱|앱을] (열어|켜|실행해|실행)<ending>"
+          - "{tv_app:app} 앱[을|를] (열어|켜|실행해|실행)<ending>"
+          - "{tv_streaming_app:app}[을|를] (틀어|켜|열어|실행해)<ending>"
+  KoreanGoogleTVTargetStopApp:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)[에서|의] {tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
+  KoreanGoogleTVTargetStopConfiguredApp:
+    data:
+      - sentences:
+          - "{tv_target:target}(에|에서|의) {tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
+  KoreanGoogleTVStopApp:
+    data:
+      - sentences:
+          - "<tv> [에서] {tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
+          - "{tv_app:app} 앱[을|를] (종료해|종료|닫아|꺼)<ending>"
+  KoreanGoogleTVInput:
+    data:
+      - sentences:
+          - "<tv> [입력|입력을] {tv_input:input}(으로|로) (바꿔|전환해|전환)<ending>"
+          - "<tv>[를|을] [입력|입력을] {tv_input:input}(으로|로) (바꿔|전환해|전환)<ending>"
+  KoreanGoogleTVTargetInput:
+    data:
+      - sentences:
+          - "{tv_target:target} (티비|tv)[를|을] [입력|입력을] {tv_input:input}(으로|로) (바꿔|전환해|전환)<ending>"
+  KoreanGoogleTVLive:
+    data:
+      - sentences:
+          - "생방송[을|를] (틀어|켜|보여)<ending>"
+expansion_rules:
+  tv: "[구글[ ]] (티비|tv)"
+  ending: "[[ ](줘|줘요|주세요|줄래|줄래요|해줘|해주세요)]"
+  play: "(틀어|재생해|재생|보여|들려)<ending>"
+lists:
+  tv_target:
+    wildcard: true
+  tv_title:
+    wildcard: true
+  tv_app:
+    wildcard: true
+  tv_streaming_app:
+    values:
+      - {in: "(넷플릭스|netflix)", out: Netflix}
+      - {in: "(유튜브|youtube)", out: YouTube}
+      - {in: "(스포티파이|spotify)", out: Spotify}
+      - {in: "(코디|kodi)", out: Kodi}
+      - {in: "(스마트튜브|smarttube)", out: SmartTube}
+  tv_configured_app:
+    values: []
+  tv_input:
+    wildcard: true

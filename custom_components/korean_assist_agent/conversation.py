@@ -36,6 +36,7 @@ from .correction import (
 )
 from .fallback import async_fallback_agents, is_weather_query
 from .history import HistoryQuestion, async_history_response
+from .google_tv import GoogleTVQuestion, async_google_tv_response
 from .radio import RadioQuestion, async_radio_response
 from .scheduled_control import ScheduleQuestion, async_scheduled_control_response
 from .weather import WeatherQuestion, async_matches_weather, async_weather_response
@@ -46,6 +47,7 @@ from .settings import (
     AREA_THRESHOLD,
     DEBUG,
     FALLBACK_AGENT,
+    GOOGLE_TV_PROVIDER,
     HISTORY_PROVIDER,
     LLM_FIRST,
     LOCAL_TOOL_PROVIDERS,
@@ -79,6 +81,7 @@ _TARGET_RETRY_MARKER = object()
 _ALARM_QUESTION_MARKER = object()
 _SCHEDULE_QUESTION_MARKER = object()
 _RADIO_QUESTION_MARKER = object()
+_GOOGLE_TV_QUESTION_MARKER = object()
 _HISTORY_QUESTION_MARKER = object()
 _WEATHER_QUESTION_MARKER = object()
 
@@ -88,6 +91,7 @@ def _local_response(speech, user_input, chat_log, history_debug=None, add_debug=
         (AlarmQuestion, _ALARM_QUESTION_MARKER),
         (ScheduleQuestion, _SCHEDULE_QUESTION_MARKER),
         (RadioQuestion, _RADIO_QUESTION_MARKER),
+        (GoogleTVQuestion, _GOOGLE_TV_QUESTION_MARKER),
         (HistoryQuestion, _HISTORY_QUESTION_MARKER),
         (WeatherQuestion, _WEATHER_QUESTION_MARKER),
     )
@@ -121,8 +125,8 @@ _SCENE_TEMPLATES = {
 }
 
 
-# Check whether any unverified similarity score falls between 40 and threshold.
-# Related file: correction.py.
+# Retry weak matches and rejected correction previews without executing either command.
+# Related files: correction.py, tests/test_correction.py.
 def _needs_similarity_retry(diagnostics: dict[str, object] | None) -> bool:
     if not isinstance(diagnostics, dict):
         return False
@@ -143,7 +147,8 @@ def _needs_similarity_retry(diagnostics: dict[str, object] | None) -> bool:
         if (
             isinstance(top, int)
             and isinstance(threshold, int)
-            and _TARGET_RETRY_MIN_SCORE < top < threshold
+            and top > _TARGET_RETRY_MIN_SCORE
+            and (top < threshold or entry.get("intent_preview") == "unverified")
         ):
             return True
     return False
@@ -269,7 +274,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         previous = history[-1] if history else None
         pending = previous.native if isinstance(previous, AssistantContent) else None
         alarm_question = None
-        if isinstance(pending, tuple) and len(pending) == 4 and pending[0] in (_ALARM_QUESTION_MARKER, _SCHEDULE_QUESTION_MARKER, _RADIO_QUESTION_MARKER, _HISTORY_QUESTION_MARKER, _WEATHER_QUESTION_MARKER):
+        if isinstance(pending, tuple) and len(pending) == 4 and pending[0] in (_ALARM_QUESTION_MARKER, _SCHEDULE_QUESTION_MARKER, _RADIO_QUESTION_MARKER, _GOOGLE_TV_QUESTION_MARKER, _HISTORY_QUESTION_MARKER, _WEATHER_QUESTION_MARKER):
             if monotonic() - pending[1] < 120 and pending[2] == (user_input.device_id, user_input.satellite_id):
                 alarm_question = pending[3]
         if ALARM_PROVIDER in providers and isinstance(alarm_question, AlarmQuestion):
@@ -282,6 +287,8 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             speech = await async_radio_response(
                 self.hass, user_input, providers, self._correction_targets, self.entry.options, alarm_question,
             )
+        elif GOOGLE_TV_PROVIDER in providers and isinstance(alarm_question, GoogleTVQuestion):
+            speech = await async_google_tv_response(self.hass, user_input, self._correction_targets, alarm_question, options=self.entry.options)
         elif isinstance(alarm_question, HistoryQuestion) and HISTORY_PROVIDER in providers:
             speech = await async_history_response(self.hass, user_input, self._correction_targets, self.entry.options, history_debug, alarm_question)
         elif isinstance(alarm_question, WeatherQuestion):
@@ -308,6 +315,9 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             speech = await async_history_response(
                 self.hass, user_input, self._correction_targets, self.entry.options, history_debug,
             )
+        # Route explicit Google TV requests to the selected integration. Related file: google_tv.py.
+        if speech is None and GOOGLE_TV_PROVIDER in providers:
+            speech = await async_google_tv_response(self.hass, user_input, self._correction_targets, options=self.entry.options)
         # Route radio playback through the selected provider. Related file: radio.py.
         if speech is None and any(isinstance(item, str) and item.startswith("korea_radio_hacs_") for item in providers):
             speech = await async_radio_response(

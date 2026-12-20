@@ -23,6 +23,7 @@ from .settings import (
     AREA_THRESHOLD,
     DEBUG,
     FALLBACK_AGENT,
+    GOOGLE_TV_PROVIDER,
     LEGACY_THRESHOLD,
     LLM_FIRST,
     LLM_FIRST_QUERIES,
@@ -98,6 +99,9 @@ class FallbackOptionsFlow(OptionsFlow):
         # Related files: weather.py, translations/.
         selected_providers = [key for key in saved_providers if key in LOCAL_PROVIDER_LABELS or key.startswith(("assist_weather_", "naver_weather_", "korea_radio_hacs_"))]
         available = {api.id: api.name for api in llm.async_get_apis(self.hass)}
+        # Treat the TV integration's three APIs as one local choice. Related files: settings.py, google_tv.py.
+        if any(key in available for key in (GOOGLE_TV_PROVIDER, f"{GOOGLE_TV_PROVIDER}_netflix", f"{GOOGLE_TV_PROVIDER}_apps")):
+            available[GOOGLE_TV_PROVIDER] = "Assist Google TV"
         provider_labels = {**LOCAL_PROVIDER_LABELS, **{key: label for key, label in available.items() if key.startswith(("assist_weather_", "naver_weather_", "korea_radio_hacs_"))}}
         provider_labels.update({key: "Korea Radio" if key.startswith("korea_radio_hacs_") else "Naver Weather" if key.startswith("naver_weather_") else "Assist Weather" for key in selected_providers if key not in provider_labels})
         provider_choices = [
