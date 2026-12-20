@@ -477,6 +477,40 @@ class CorrectionTests(IsolatedAsyncioTestCase):
                     outcome = await self.agent._async_preview_normalized_request(_ConversationInput(original))
                 self.assertEqual(outcome, expected)
 
+    # Retry only an equivalent area preview in a home without floors.
+    # Related files: conversation.py, correction.py.
+    async def test_unresolved_floor_retry(self):
+        text = "자용도실 불 꺼 줘"
+        fixed = "다용도실 불 꺼줘"
+        self.areas.append(SimpleNamespace(id="utility", name="다용도실", aliases=[], floor_id=None))
+        self.targets.extend([
+            Target("area", "utility", ("다용도실",), frozenset({"light"}), area_id="utility"),
+            Target("name", "light.utility", ("세탁등",), frozenset({"light"}), area_id="utility"),
+        ])
+        slots = {"domain": "light"}
+        before = recognition("HassTurnOff", slots, unmatched={"floor": "자용도실 "})
+        after = recognition("HassTurnOff", {**slots, "area": "다용도실"}, targets={"light.utility": True})
+        for floors, domain, area, enabled, accept in (
+            ([], "light", "자용도실", True, True),
+            (["first"], "light", "자용도실", True, False),
+            ([], "switch", "자용도실", True, False),
+            ([], "light", "거실", True, False),
+            ([], "light", "자용도실", False, False),
+        ):
+            with self.subTest(floors=floors, domain=domain, area=area, enabled=enabled):
+                self.agent.entry.options[AREA] = enabled
+                middle = recognition("HassTurnOff", {"domain": domain}, unmatched={"area": area})
+                previews = {text: before, "자용도실 불 꺼줘": middle, fixed: after}
+                self.local.async_debug_recognize = AsyncMock(side_effect=lambda msg: previews.get(msg.text))
+                with patch.object(agent_module.floor_registry, "async_get") as registry:
+                    registry.return_value.async_list_floors.return_value = floors
+                    result = await self.agent._async_check_correction(_ConversationInput(text), self.local)
+                if accept:
+                    self.assertTrue(result["verified_area"])
+                    self.assertEqual(result["corrected_text"], fixed)
+                else:
+                    self.assertIsNone(result)
+
     async def test_area_accepts_entity_ids_only_and_rejects_out_of_area_targets(self):
         self.agent.entry.options.update({NAME: False, SPACING: False})
         before = recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "거실ㄹ"})

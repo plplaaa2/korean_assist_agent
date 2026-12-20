@@ -776,13 +776,34 @@ class KoreanAssistAgent(conversation.ConversationEntity):
 
         if original is None:
             original = await default_agent.async_debug_recognize(user_input) or {}
-        if not original:
+        # Retry an unresolved floor as an area only in homes without floors.
+        # Related files: correction.py, settings.py, tests/test_correction.py.
+        floor = original.get("unmatched_slots", {}).get("floor")
+        retry_area = (
+            correct_area and isinstance(floor, str) and bool(floor.strip())
+            and original["unmatched_slots"].keys() == {"floor"}
+            and not original.get("match") and not original.get("targets")
+            and not (_slot_values(original).keys() & {"area", "floor"})
+            and not any(floor_registry.async_get(self.hass).async_list_floors())
+        )
+        if not original or retry_area:
             # An ending change can expose unresolved slots without dispatching the utterance.
             # Related file: correction.py.
             for text, expected in self._target_ending_candidates(user_input.text):
                 normalized_input = replace(user_input, text=text)
                 preview = await default_agent.async_debug_recognize(normalized_input) or {}
                 intent_name = preview.get("intent", {}).get("name")
+                if retry_area:
+                    missing = preview.get("unmatched_slots", {})
+                    if (
+                        preview.get("intent") != original.get("intent")
+                        or _slot_values(preview) != _slot_values(original)
+                        or preview.get("targets") or preview.get("match")
+                        or missing.keys() != {"area"}
+                        or not isinstance(missing["area"], str)
+                        or missing["area"].strip() != floor.strip()
+                    ):
+                        continue
                 if (
                     intent_name and (expected is None or intent_name in expected)
                     and preview.get("unmatched_slots", {}).keys() & {"area", "name"}
