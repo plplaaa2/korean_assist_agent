@@ -41,7 +41,6 @@
 >
 > - **Assist Weather, History, Alarm, Climate, Scheduled Control:** [Assist Tools 통합](https://github.com/plplaaa2/ha_assist_tools)을 설치하고 사용할 기능을 설정합니다.
 > - **Korea Radio:** [Korea Radio 통합](https://github.com/plplaaa2/korea_radio_hacs)과 [Korea Radio 애드온](https://github.com/plplaaa2/korea_radio_addon) 또는 호환 API 서버를 설치하고 연결합니다. Korea Radio 통합은 Home Assistant 2026.10.0 이상이 필요합니다.
-> - **Assist Google TV:** [Assist Google TV](https://github.com/plplaaa2/assist_google_tv)를 설치하고 TV를 설정합니다. 로컬 도구에서는 제공자 하나로 표시됩니다.
 >
 > 설치 후 **설정 → 기기 및 서비스 → Korean Assist Agent → 구성 → 로컬 Assist 도구**에서 사용할 제공자를 선택합니다. 라디오 스피커와 제어·조회할 기기는 Assist에 노출하세요.
 
@@ -53,19 +52,6 @@
 | **Assist Climate** | Assist에 노출된 에어컨의 냉방·난방·제습·송풍 모드를 변경하거나 지원 여부를 확인합니다. | “거실 에어컨 냉방”, “거실 에어컨 제습 모드 있어?” |
 | **Assist Scheduled Control** | 기기 한 대의 전원이나 커버 동작을 일회성으로 예약하고, 대기 중인 예약을 조회·변경·취소합니다. | “10분 뒤에 거실 조명 꺼줘”, “기기 예약 뭐 있어?” |
 | **Korea Radio** | Korea Radio 통합과 애드온 또는 호환 서버를 설치하고 제공자 하나를 선택합니다. 재생할 미디어 플레이어를 Assist에 노출하고 채널과 플레이어 이름을 함께 말합니다. | “거실 스피커에서 KBS 쿨FM 틀어줘” |
-| **Assist Google TV** | TV 엔티티를 Assist에 노출합니다. YouTube·Netflix 재생은 사용 가능한 대상이 하나로 확인되어야 하며, 앱 종료·입력 전환·켜기·대기·완전 종료는 ADB 연결이 필요합니다. 앱 이름은 Google TV에 설정한 이름을 사용합니다. | “유튜브에서 음악 틀어줘”, “넷플릭스에서 작품 최신화 틀어줘”, “TV 유튜브 앱 열어줘”, “구글 티비 켜 줘”, “TV 완전히 꺼줘” |
-
-YouTube·Netflix 재생에는 Assist Google TV에 설정된 TV를 우선 사용합니다. “넷플릭스에서 프리렌의 최신화를 틀어줘”나 “넷플릭스에서 프리렌의 2화를 재생해줘”처럼 말할 수 있습니다. 다른 대상을 지정하려면 “거실 TV에서 유튜브로 음악 틀어줘”처럼 Assist에 노출된 재생 엔티티의 이름이나 별칭을 말합니다. 대상이 모호하면 다시 물어봅니다. YouTube 앱 링크 방식에서 Cast 대체 대상을 같은 기기로 확인할 수 없으면 사용할 Cast 이름을 이어서 묻습니다. 사용할 기기는 Assist에 노출되어 있어야 합니다.
-
-로컬 Assist Google TV가 선택되어 있으면 “거실 TV에 넷플릭스 틀어줘”는 해당 TV의 넷플릭스 앱 실행으로 처리합니다. 말한 TV는 Assist Google TV에 설정된 TV와 일치해야 하며, 앱도 Assist Google TV에 설정되어 있어야 합니다. 같은 이름의 Cast나 Remote가 있어도 앱 제어는 Assist Google TV에 설정된 방식과 기기를 사용합니다. 기기 이름 교정을 켜면 “TV”와 “티비” 발음의 인식 오류도 설정된 유사도 기준으로 교정합니다.
-
-설정된 앱은 “거실 TV에 스포티파이 틀어줘” 또는 “Plex 앱 열어줘”처럼 실행할 수 있습니다. YouTube, Netflix, Spotify, Kodi, SmartTube, Plex는 한국어 이름도 인식합니다. 다른 앱은 Assist Google TV에 설정한 이름을 말하세요.
-
-“구글 티비 켜 줘”는 설정된 ADB TV에 깨우기를 요청합니다. “거실 TV 켜 줘”처럼 대상을 지정하면 설정된 TV와 일치할 때만 실행합니다. ADB 연결이 끊긴 완전 종료 상태에서는 켜기가 동작하지 않을 수 있습니다.
-
-“넷플릭스 앱 켜줘”, “거실 TV에서 유튜브 앱 닫아줘”, “TV 홈 화면으로 돌아가 줘”, “생방송 틀어줘”, “거실 TV 꺼줘”처럼 말할 수 있습니다. 앱 종료와 TV 대기는 구별하며, TV 완전 종료는 “TV 완전히 종료해 줘”처럼 명시해야 합니다.
-
-Google TV 재생 대상과 Cast 이름에는 STT 자동 교정과 영역·기기 이름 교정 설정이 적용됩니다. 동작 교정은 요청 끝의 어미를 보정하며, 검색할 작품명과 동작은 유지합니다. 후보가 모호하거나 제어 가능한 대상이 아니면 실행하지 않습니다.
 
 #### 날씨와 이력 조회
 

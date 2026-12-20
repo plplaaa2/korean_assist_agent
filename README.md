@@ -43,7 +43,6 @@ HACS에 정식 등록된 후에는 HACS에서 **Korean Assist Agent**를 검색�
 >
 > - 날씨·이력·알람·에어컨·예약 제어: [Assist Tools](https://github.com/plplaaa2/ha_assist_tools)
 > - 라디오: [Korea Radio 통합](https://github.com/plplaaa2/korea_radio_hacs)과 [Korea Radio 애드온](https://github.com/plplaaa2/korea_radio_addon) 또는 호환 API 서버
-> - Google TV 재생·제어: [Assist Google TV](https://github.com/plplaaa2/assist_google_tv)
 >
 > 설치한 제공자는 Korean Assist Agent의 **구성 → 로컬 Assist 도구**에서 선택합니다. 자세한 내용은 [사용 가이드](USAGE.md#로컬-assist-tools-사용)를 확인하세요.
 
