@@ -190,6 +190,60 @@ class CorrectionTests(IsolatedAsyncioTestCase):
         self.enterContext(patch.object(self.agent, "_correction_targets", return_value=self.targets))
         self.enterContext(patch.object(agent_module, "async_conversation_trace_append"))
 
+    # Verify independent area corrections and ordered dispatch. Related files: conversation.py, correction.py.
+    async def test_power_commands_correct_each_area(self):
+        self.agent.entry.options[agent_module.AREA_THRESHOLD] = 65
+        self.areas.append(SimpleNamespace(id="study", name="서재", aliases=[], floor_id=None))
+        self.targets.extend([
+            Target("area", "study", ("서재",), frozenset({"light"}), area_id="study"),
+            Target("name", "light.study", ("책상등",), frozenset({"light"}), area_id="study"),
+        ])
+        previews = {}
+        results = []
+        for typo, area, action, name, entity in (
+            ("거실ㄹ", "거실", "꺼", "HassTurnOff", "light.lamp"),
+            ("소재", "서재", "켜", "HassTurnOn", "light.study"),
+        ):
+            slots = {"domain": "light"}
+            previews[f"{typo} 등 {action} 줘"] = recognition(name, slots, unmatched={"floor": typo + " "})
+            previews[f"{typo} 등 {action}줘"] = recognition(name, slots, unmatched={"area": typo})
+            previews[f"{area} 등 {action}줘"] = recognition(name, {**slots, "area": area}, targets={entity: True})
+            response = intent.IntentResponse(language="ko")
+            response.async_set_speech(area)
+            results.append(SimpleNamespace(response=response, continue_conversation=False))
+        self.local.async_debug_recognize = AsyncMock(side_effect=lambda msg: previews.get(msg.text))
+        with (
+            patch.object(agent_module.floor_registry, "async_get") as registry,
+            patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
+            patch.object(agent_module.conversation, "async_converse", AsyncMock(side_effect=results)) as send,
+        ):
+            registry.return_value.async_list_floors.return_value = []
+            outcome = await self.agent._async_handle_message(
+                _ConversationInput("거실ㄹ 등 끄고 소재 등 켜 줘"), SimpleNamespace(conversation_id="test"),
+            )
+        self.assertEqual([call.kwargs["text"] for call in send.await_args_list], ["거실 등 꺼줘", "서재 등 켜줘"])
+        self.assertEqual(outcome.response.speech["plain"]["speech"], "1번, 거실 2번, 서재")
+
+    async def test_power_commands_partial_failure_no_replay(self):
+        self.agent.entry.options[MASTER] = False
+        failed = intent.IntentResponse(language="ko")
+        failed.async_set_error(intent.IntentResponseErrorCode.NO_VALID_TARGETS, "실패")
+        done = intent.IntentResponse(language="ko")
+        done.async_set_speech("완료")
+        results = [SimpleNamespace(response=item, continue_conversation=False) for item in (failed, done)]
+        with patch.object(agent_module.conversation, "async_converse", AsyncMock(side_effect=results)) as send:
+            outcome = await self.agent._async_handle_message(
+                _ConversationInput("컴퓨터 켜고 소재 등 켜 줘"), SimpleNamespace(conversation_id="test"),
+            )
+        self.assertEqual([call.kwargs["text"] for call in send.await_args_list], ["컴퓨터 켜 줘", "소재 등 켜 줘"])
+        self.assertEqual(outcome.response.speech["plain"]["speech"], "1번, 실패 2번, 완료")
+
+    def test_power_command_boundaries(self):
+        split = agent_module._power_commands
+        self.assertEqual(split("컴퓨터 켜고, TV 끄고 거실 등 켜줘"), ["컴퓨터 켜 줘", "TV 꺼 줘", "거실 등 켜줘"])
+        for text in ("거실 등 켜 줘", "컴퓨터 켜고 싶어", "5분 후 컴퓨터 켜고 거실 등 꺼", "컴퓨터 켜고 꺼"):
+            self.assertFalse(split(text))
+
     async def corrected(self, original, fixed, before, after):
         previews = {original: before, fixed: after}
         self.local.async_debug_recognize = AsyncMock(side_effect=lambda message: previews.get(message.text))

@@ -85,6 +85,20 @@ _GOOGLE_TV_QUESTION_MARKER = object()
 _HISTORY_QUESTION_MARKER = object()
 _WEATHER_QUESTION_MARKER = object()
 
+# Split only complete, immediate Korean power commands. Related files: correction.py, tests/test_correction.py.
+def _power_commands(text: str) -> list[str]:
+    text = text.strip().rstrip(".!")
+    parts = re.split(r"\s+(켜고|끄고)(?:,\s*|\s+)(?:그리고\s+)?", text)
+    if len(parts) < 3 or not re.fullmatch(r".+?\s+[켜꺼](?:\s*(?:줘|주세요|줘요))?", parts[-1]):
+        return []
+    if re.search(r"예약|타이머|알람|\d+시|시\s*에|(?:분|초|시간)\s*(?:뒤|후)|내일|말고|않고|으면|다면|싶|[?？]", text):
+        return []
+    commands = []
+    for target, action in zip(parts[::2], parts[1::2]):
+        commands.append(f"{target} {'켜' if action == '켜고' else '꺼'} 줘")
+    return [*commands, parts[-1]]
+
+
 # Build local responses and preserve follow-up state. Related files: weather.py, alarm.py, history.py, radio.py, scheduled_control.py.
 def _local_response(speech, user_input, chat_log, history_debug=None, add_debug=None):
     markers = (
@@ -325,6 +339,51 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             )
         if speech is not None:
             return _local_response(speech, user_input, chat_log, history_debug, self._add_correction_debug)
+        # Reuse the same correction pipeline per clause without replaying the whole request.
+        # Related files: correction.py, fallback.py, tests/test_correction.py.
+        commands = _power_commands(user_input.text)
+        if commands and alarm_question is None and not weather_query:
+            return await self._async_power_commands(user_input, chat_log, commands)
+        return await self._async_delegate(user_input, chat_log, history_debug, weather_llm_first and weather_query)
+
+    # Preserve ordered speech and HA target results across independent actions.
+    # Related files: correction.py, tests/test_correction.py.
+    async def _async_power_commands(self, user_input, chat_log, commands):
+        response = intent.IntentResponse(language=user_input.language)
+        messages, successes, failures, details = [], [], [], []
+        completed = 0
+        for index, command in enumerate(commands, 1):
+            try:
+                result = await self._async_delegate(replace(user_input, text=command), chat_log, batch=True)
+            except Exception as err:
+                messages.append(f"{index}번 명령의 결과를 확인하지 못했어요.")
+                details.append({"exception": type(err).__name__})
+                continue
+            child = result.response
+            successes.extend(child.success_results)
+            failures.extend(child.failed_results)
+            plain = child.speech.get("plain", {})
+            extra = plain.get("extra_data")
+            details.append(extra.get("korean_assist_agent", {}) if isinstance(extra, dict) else {})
+            if result.continue_conversation:
+                messages.append(f"{index}번 명령은 따로 다시 말해 주세요.")
+                continue
+            failed = child.response_type == intent.IntentResponseType.ERROR
+            if not failed:
+                completed += 1
+            message = plain.get("speech") or ("실패했어요." if failed else "완료했어요.")
+            messages.append(f"{index}번, {message}")
+        speech = " ".join(messages)
+        response.async_set_results(successes, failures)
+        if completed or successes:
+            response.async_set_speech(speech)
+        else:
+            response.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, speech)
+        self._add_correction_debug(response, {"commands": details})
+        return conversation.ConversationResult(response, chat_log.conversation_id)
+
+    # Delegate a single request with its original context. Related files: correction.py, fallback.py.
+    async def _async_delegate(self, user_input, chat_log, history_debug=None, prefer_weather=False, *, batch=False):
         converse = partial(
             conversation.async_converse,
             self.hass,
@@ -407,11 +466,8 @@ class KoreanAssistAgent(conversation.ConversationEntity):
 
         # Finish weather routing here to avoid a second LLM call. Related file: fallback.py.
         options = self.entry.options
-        if (
-            options.get(LLM_FIRST, False)
-            and weather_priority_selected(options)
-            and weather_query
-        ):
+        if prefer_weather:
+            providers = options.get(LOCAL_TOOL_PROVIDERS, ())
             selected = options.get(FALLBACK_AGENT)
             reason = "agent_unavailable"
             if selected and selected in async_fallback_agents(self.hass, self.entry.entry_id):
@@ -502,7 +558,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                         response = intent.IntentResponse(language=user_input.language)
                         response.async_set_speech(_TARGET_RETRY_PROMPT)
                         self._add_correction_debug(response, correction_debug)
-                        if hasattr(chat_log, "async_add_assistant_content_without_tools"):
+                        if not batch and hasattr(chat_log, "async_add_assistant_content_without_tools"):
                             chat_log.async_add_assistant_content_without_tools(
                                 AssistantContent(
                                     agent_id=user_input.agent_id,
