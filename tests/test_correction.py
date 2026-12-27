@@ -46,6 +46,32 @@ class _ConversationInput:
     conversation_id: str | None = None
 
 
+# Verify the local-only policy against HA response types when HA is installed.
+# Related files: conversation.py, llm_api.py, test_llm_api.py.
+class LocalOnlyPolicyTests(IsolatedAsyncioTestCase):
+    async def test_tool_failure_cannot_fallback_even_with_weather_priority(self):
+        entry = SimpleNamespace(entry_id="test", options={
+            MASTER: False, NAME: False, FALLBACK_AGENT: "conversation.llm",
+        })
+        agent = KoreanAssistAgent(entry)
+        agent.hass = Mock()
+        response = intent.IntentResponse(language="ko")
+        response.async_set_error(intent.IntentResponseErrorCode.NO_INTENT_MATCH, "처리할 수 없어요.")
+        outcome = agent_module.conversation.ConversationResult(response, "tool-test")
+        with (
+            patch.object(agent_module.conversation, "async_converse", AsyncMock(return_value=outcome)) as send,
+            patch.object(agent_module, "async_fallback_agents") as fallback,
+        ):
+            result = await agent._async_delegate(
+                _ConversationInput("미지원 명령"), SimpleNamespace(conversation_id="tool-test"),
+                prefer_weather=True, allow_llm=False,
+            )
+        self.assertIs(result, outcome)
+        send.assert_awaited_once()
+        self.assertIsNone(send.await_args.kwargs["agent_id"])
+        fallback.assert_not_called()
+
+
 class SpacingTests(TestCase):
     # Keep all-target recovery constrained to failed position guesses and unchanged scope.
     # Related file: conversation.py.
