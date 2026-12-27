@@ -46,6 +46,32 @@ class _ConversationInput:
     conversation_id: str | None = None
 
 
+# Verify the local-only policy against HA response types when HA is installed.
+# Related files: conversation.py, llm_api.py, test_llm_api.py.
+class LocalOnlyPolicyTests(IsolatedAsyncioTestCase):
+    async def test_tool_failure_cannot_fallback_even_with_weather_priority(self):
+        entry = SimpleNamespace(entry_id="test", options={
+            MASTER: False, NAME: False, FALLBACK_AGENT: "conversation.llm",
+        })
+        agent = KoreanAssistAgent(entry)
+        agent.hass = Mock()
+        response = intent.IntentResponse(language="ko")
+        response.async_set_error(intent.IntentResponseErrorCode.NO_INTENT_MATCH, "처리할 수 없어요.")
+        outcome = agent_module.conversation.ConversationResult(response, "tool-test")
+        with (
+            patch.object(agent_module.conversation, "async_converse", AsyncMock(return_value=outcome)) as send,
+            patch.object(agent_module, "async_fallback_agents") as fallback,
+        ):
+            result = await agent._async_delegate(
+                _ConversationInput("미지원 명령"), SimpleNamespace(conversation_id="tool-test"),
+                prefer_weather=True, allow_llm=False,
+            )
+        self.assertIs(result, outcome)
+        send.assert_awaited_once()
+        self.assertIsNone(send.await_args.kwargs["agent_id"])
+        fallback.assert_not_called()
+
+
 class SpacingTests(TestCase):
     # Keep all-target recovery constrained to failed position guesses and unchanged scope.
     # Related file: conversation.py.
@@ -189,6 +215,175 @@ class CorrectionTests(IsolatedAsyncioTestCase):
                                        return_value=SimpleNamespace(async_list_floors=lambda: floors)))
         self.enterContext(patch.object(self.agent, "_correction_targets", return_value=self.targets))
         self.enterContext(patch.object(agent_module, "async_conversation_trace_append"))
+
+    # Verify independent area corrections and ordered dispatch. Related files: conversation.py, correction.py.
+    async def test_power_commands_correct_each_area(self):
+        self.agent.entry.options[agent_module.AREA_THRESHOLD] = 65
+        self.areas.append(SimpleNamespace(id="study", name="서재", aliases=[], floor_id=None))
+        self.targets.extend([
+            Target("area", "study", ("서재",), frozenset({"light"}), area_id="study"),
+            Target("name", "light.study", ("책상등",), frozenset({"light"}), area_id="study"),
+        ])
+        previews = {}
+        results = []
+        for typo, area, action, name, entity in (
+            ("거실ㄹ", "거실", "꺼", "HassTurnOff", "light.lamp"),
+            ("소재", "서재", "켜", "HassTurnOn", "light.study"),
+        ):
+            slots = {"domain": "light"}
+            previews[f"{typo} 등 {action} 줘"] = recognition(name, slots, unmatched={"floor": typo + " "})
+            previews[f"{typo} 등 {action}줘"] = recognition(name, slots, unmatched={"area": typo})
+            previews[f"{area} 등 {action}줘"] = recognition(name, {**slots, "area": area}, targets={entity: True})
+            response = intent.IntentResponse(language="ko")
+            response.async_set_speech(area)
+            results.append(SimpleNamespace(response=response, continue_conversation=False))
+        self.local.async_debug_recognize = AsyncMock(side_effect=lambda msg: previews.get(msg.text))
+        with (
+            patch.object(agent_module.floor_registry, "async_get") as registry,
+            patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
+            patch.object(agent_module.conversation, "async_converse", AsyncMock(side_effect=results)) as send,
+        ):
+            registry.return_value.async_list_floors.return_value = []
+            outcome = await self.agent._async_handle_message(
+                _ConversationInput("거실ㄹ 등 끄고 소재 등 켜 줘"), SimpleNamespace(conversation_id="test"),
+            )
+        self.assertEqual([call.kwargs["text"] for call in send.await_args_list], ["거실 등 꺼줘", "서재 등 켜줘"])
+        self.assertEqual(outcome.response.speech["plain"]["speech"], "1번, 거실 2번, 서재")
+
+    # Shared-action clauses must reach the same independent correction path.
+    # Related files: conversation.py, correction.py.
+    async def test_shared_power_commands_correct_each_area(self):
+        self.agent.entry.options[agent_module.AREA_THRESHOLD] = 65
+        previews = {
+            "거실ㄹ 등 켜 줘": recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "거실ㄹ"}),
+            "거실ㄹ 등 켜줘": recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "거실ㄹ"}),
+            "거실 등 켜줘": recognition("HassTurnOn", {"domain": "light", "area": "거실"}, targets={"light.lamp": True}),
+            "다락ㄱ 등 켜 줘": recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "다락ㄱ"}),
+            "다락ㄱ 등 켜줘": recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "다락ㄱ"}),
+            "다락 등 켜줘": recognition("HassTurnOn", {"domain": "light", "area": "다락"}, targets={"light.same_name": True}),
+        }
+        self.local.async_debug_recognize = AsyncMock(side_effect=lambda msg: previews.get(msg.text))
+        response = intent.IntentResponse(language="ko")
+        response.async_set_speech("완료")
+        with (
+            patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
+            patch.object(agent_module.conversation, "async_converse", AsyncMock(
+                return_value=SimpleNamespace(response=response, continue_conversation=False),
+            )) as send,
+        ):
+            result = await self.agent._async_handle_message(
+                _ConversationInput("거실ㄹ 등과 다락ㄱ 등 켜 줘"), SimpleNamespace(conversation_id="test"),
+            )
+        self.assertEqual([call.kwargs["text"] for call in send.await_args_list], ["거실 등 켜줘", "다락 등 켜줘"])
+        self.assertEqual(result.response.speech["plain"]["speech"], "1번, 완료 2번, 완료")
+
+    def test_shared_power_names_and_particles(self):
+        split = agent_module._power_commands
+        for connector in ("과", "와", "이랑", "랑", "하고"):
+            self.assertEqual(split(f"서재 등{connector} 컴퓨터 켜 줘"), ["서재 등 켜 줘", "컴퓨터 켜 줘"])
+        self.assertEqual(split("컴퓨터와 TV 끄고 서재 등 켜줘"), ["컴퓨터 꺼 줘", "TV 꺼 줘", "서재 등 켜줘"])
+        self.assertFalse(split("나와 너 켜 줘", ("나와 너",)))
+        self.assertEqual(split("나와 너하고 컴퓨터 꺼 줘", ("나와 너",)), ["나와 너 꺼 줘", "컴퓨터 꺼 줘"])
+        self.assertFalse(split("내일 서재 등과 컴퓨터 켜 줘"))
+        self.assertFalse(split("컴퓨터와 TV 켜고 싶어"))
+
+    async def test_power_commands_partial_failure_no_replay(self):
+        self.agent.entry.options[MASTER] = False
+        failed = intent.IntentResponse(language="ko")
+        failed.async_set_error(intent.IntentResponseErrorCode.NO_VALID_TARGETS, "실패")
+        done = intent.IntentResponse(language="ko")
+        done.async_set_speech("완료")
+        results = [SimpleNamespace(response=item, continue_conversation=False) for item in (failed, done)]
+        with patch.object(agent_module.conversation, "async_converse", AsyncMock(side_effect=results)) as send:
+            outcome = await self.agent._async_handle_message(
+                _ConversationInput("컴퓨터 켜고 소재 등 켜 줘"), SimpleNamespace(conversation_id="test"),
+            )
+        self.assertEqual([call.kwargs["text"] for call in send.await_args_list], ["컴퓨터 켜 줘", "소재 등 켜 줘"])
+        self.assertEqual(outcome.response.speech["plain"]["speech"], "1번, 실패 2번, 완료")
+
+    def test_power_command_boundaries(self):
+        split = agent_module._power_commands
+        self.assertEqual(split("컴퓨터 켜고, TV 끄고 거실 등 켜줘"), ["컴퓨터 켜 줘", "TV 꺼 줘", "거실 등 켜줘"])
+        for text in ("거실 등 켜 줘", "컴퓨터 켜고 싶어", "5분 후 컴퓨터 켜고 거실 등 꺼", "컴퓨터 켜고 꺼"):
+            self.assertFalse(split(text))
+
+    # Verify mixed actions preserve order and each cover request uses existing correction.
+    # Related files: conversation.py, correction.py.
+    async def test_open_close_commands_correct_each_area(self):
+        self.agent.entry.options[agent_module.AREA_THRESHOLD] = 65
+        self.targets.extend([
+            Target("area", "living_room", ("거실",), frozenset({"cover"}), area_id="living_room"),
+            Target("area", "upstairs", ("다락",), frozenset({"cover"}), area_id="upstairs"),
+            Target("name", "cover.living", ("커튼",), frozenset({"cover"}), area_id="living_room"),
+            Target("name", "cover.upstairs", ("커튼",), frozenset({"cover"}), area_id="upstairs"),
+        ])
+        previews = {}
+        for typo, area, action, name, entity in (
+            ("거실ㄹ", "거실", "열어", "HassTurnOn", "cover.living"),
+            ("다락ㄱ", "다락", "닫아", "HassTurnOff", "cover.upstairs"),
+        ):
+            for ending in (f"{action} 줘", f"{action}줘"):
+                previews[f"{typo} 커튼 {ending}"] = recognition(name, {"domain": "cover"}, unmatched={"area": typo})
+                previews[f"{area} 커튼 {ending}"] = recognition(name, {"domain": "cover", "area": area}, targets={entity: True})
+        self.local.async_debug_recognize = AsyncMock(side_effect=lambda msg: previews.get(msg.text))
+        response = intent.IntentResponse(language="ko")
+        response.async_set_speech("완료")
+        with (
+            patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
+            patch.object(agent_module.conversation, "async_converse", AsyncMock(
+                return_value=SimpleNamespace(response=response, continue_conversation=False),
+            )) as send,
+        ):
+            for text in (
+                "거실ㄹ 커튼 열고 다락ㄱ 커튼 닫아 줘",
+                "거실ㄹ 커튼 열어 주고 다락ㄱ 커튼 닫아 줘",
+                "거실ㄹ 커튼 열어 줘 그리고 다락ㄱ 커튼 닫아 줘",
+            ):
+                with self.subTest(text=text):
+                    send.reset_mock()
+                    result = await self.agent._async_handle_message(
+                        _ConversationInput(text), SimpleNamespace(conversation_id="test"),
+                    )
+                    self.assertEqual(len(send.await_args_list), 2)
+                    self.assertTrue(send.await_args_list[0].kwargs["text"].startswith("거실 커튼 열어"))
+                    self.assertTrue(send.await_args_list[1].kwargs["text"].startswith("다락 커튼 닫아"))
+                    self.assertEqual(result.response.speech["plain"]["speech"], "1번, 완료 2번, 완료")
+
+    def test_open_close_command_boundaries(self):
+        split = agent_module._power_commands
+        for text, expected in (
+            ("커튼 열고 블라인드 닫아 줘", ["커튼 열어 줘", "블라인드 닫아 줘"]),
+            ("거실 커튼과 서재 커튼 열어 줘", ["거실 커튼 열어 줘", "서재 커튼 열어 줘"]),
+            ("컴퓨터 켜고 커튼 닫아 줘", ["컴퓨터 켜 줘", "커튼 닫아 줘"]),
+            ("커튼 열고 컴퓨터 꺼 줘", ["커튼 열어 줘", "컴퓨터 꺼 줘"]),
+        ):
+            self.assertEqual(split(text), expected)
+        self.assertFalse(split("커튼 열고 싶어"))
+        self.assertFalse(split("내일 커튼 열고 블라인드 닫아 줘"))
+        self.assertFalse(split("커튼 열고 닫아 줘"))
+        self.assertFalse(split("열고 닫아 커튼 열어 줘", ("열고 닫아 커튼",)))
+
+    # Cover punctuation, polite requests, and incomplete or negative instructions.
+    # Related file: conversation.py.
+    def test_compound_variations(self):
+        split = agent_module._power_commands
+        for text, expected in (
+            ("컴퓨터 켜고 그리고 커튼 닫아 줘", ["컴퓨터 켜 줘", "커튼 닫아 줘"]),
+            ("컴퓨터 켜 주고 TV 꺼 주세요", ["컴퓨터 켜 줘", "TV 꺼 주세요"]),
+            ("커튼 닫아주고 조명 켜 줘요", ["커튼 닫아 줘", "조명 켜 줘요"]),
+            ("컴퓨터, TV, 서재 등 켜 주세요", ["컴퓨터 켜 주세요", "TV 켜 주세요", "서재 등 켜 주세요"]),
+            ("커튼과 블라인드 열어 줄래", ["커튼 열어 줄래", "블라인드 열어 줄래"]),
+            ("컴퓨터 켜 줘 그리고 커튼 닫아 줘", ["컴퓨터 켜 줘", "커튼 닫아 줘"]),
+        ):
+            self.assertEqual(split(text), expected)
+        self.assertFalse(split("컴퓨터, TV 켜 줘", ("컴퓨터, TV",)))
+        self.assertEqual(split("컴퓨터, TV, 조명 켜 줘", ("컴퓨터, TV",)), ["컴퓨터, TV 켜 줘", "조명 켜 줘"])
+        for text in (
+            "컴퓨터 켜지 말고 TV 꺼 줘", "컴퓨터 켜지 않고 TV 꺼 줘",
+            "컴퓨터 켜 줘 그리고", "컴퓨터,, TV 켜 줘", "컴퓨터, 켜 줘",
+            "5분 후 컴퓨터, TV 켜 줘",
+        ):
+            self.assertFalse(split(text), text)
 
     async def corrected(self, original, fixed, before, after):
         previews = {original: before, fixed: after}
@@ -476,6 +671,40 @@ class CorrectionTests(IsolatedAsyncioTestCase):
                 with patch.object(agent_module.conversation, "async_get_agent", return_value=self.local):
                     outcome = await self.agent._async_preview_normalized_request(_ConversationInput(original))
                 self.assertEqual(outcome, expected)
+
+    # Retry only an equivalent area preview in a home without floors.
+    # Related files: conversation.py, correction.py.
+    async def test_unresolved_floor_retry(self):
+        text = "자용도실 불 꺼 줘"
+        fixed = "다용도실 불 꺼줘"
+        self.areas.append(SimpleNamespace(id="utility", name="다용도실", aliases=[], floor_id=None))
+        self.targets.extend([
+            Target("area", "utility", ("다용도실",), frozenset({"light"}), area_id="utility"),
+            Target("name", "light.utility", ("세탁등",), frozenset({"light"}), area_id="utility"),
+        ])
+        slots = {"domain": "light"}
+        before = recognition("HassTurnOff", slots, unmatched={"floor": "자용도실 "})
+        after = recognition("HassTurnOff", {**slots, "area": "다용도실"}, targets={"light.utility": True})
+        for floors, domain, area, enabled, accept in (
+            ([], "light", "자용도실", True, True),
+            (["first"], "light", "자용도실", True, False),
+            ([], "switch", "자용도실", True, False),
+            ([], "light", "거실", True, False),
+            ([], "light", "자용도실", False, False),
+        ):
+            with self.subTest(floors=floors, domain=domain, area=area, enabled=enabled):
+                self.agent.entry.options[AREA] = enabled
+                middle = recognition("HassTurnOff", {"domain": domain}, unmatched={"area": area})
+                previews = {text: before, "자용도실 불 꺼줘": middle, fixed: after}
+                self.local.async_debug_recognize = AsyncMock(side_effect=lambda msg: previews.get(msg.text))
+                with patch.object(agent_module.floor_registry, "async_get") as registry:
+                    registry.return_value.async_list_floors.return_value = floors
+                    result = await self.agent._async_check_correction(_ConversationInput(text), self.local)
+                if accept:
+                    self.assertTrue(result["verified_area"])
+                    self.assertEqual(result["corrected_text"], fixed)
+                else:
+                    self.assertIsNone(result)
 
     async def test_area_accepts_entity_ids_only_and_rejects_out_of_area_targets(self):
         self.agent.entry.options.update({NAME: False, SPACING: False})
