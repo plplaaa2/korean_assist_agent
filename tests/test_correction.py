@@ -224,6 +224,43 @@ class CorrectionTests(IsolatedAsyncioTestCase):
         self.assertEqual([call.kwargs["text"] for call in send.await_args_list], ["거실 등 꺼줘", "서재 등 켜줘"])
         self.assertEqual(outcome.response.speech["plain"]["speech"], "1번, 거실 2번, 서재")
 
+    # Shared-action clauses must reach the same independent correction path.
+    # Related files: conversation.py, correction.py.
+    async def test_shared_power_commands_correct_each_area(self):
+        self.agent.entry.options[agent_module.AREA_THRESHOLD] = 65
+        previews = {
+            "거실ㄹ 등 켜 줘": recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "거실ㄹ"}),
+            "거실ㄹ 등 켜줘": recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "거실ㄹ"}),
+            "거실 등 켜줘": recognition("HassTurnOn", {"domain": "light", "area": "거실"}, targets={"light.lamp": True}),
+            "다락ㄱ 등 켜 줘": recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "다락ㄱ"}),
+            "다락ㄱ 등 켜줘": recognition("HassTurnOn", {"domain": "light"}, unmatched={"area": "다락ㄱ"}),
+            "다락 등 켜줘": recognition("HassTurnOn", {"domain": "light", "area": "다락"}, targets={"light.same_name": True}),
+        }
+        self.local.async_debug_recognize = AsyncMock(side_effect=lambda msg: previews.get(msg.text))
+        response = intent.IntentResponse(language="ko")
+        response.async_set_speech("완료")
+        with (
+            patch.object(agent_module.conversation, "async_get_agent", return_value=self.local),
+            patch.object(agent_module.conversation, "async_converse", AsyncMock(
+                return_value=SimpleNamespace(response=response, continue_conversation=False),
+            )) as send,
+        ):
+            result = await self.agent._async_handle_message(
+                _ConversationInput("거실ㄹ 등과 다락ㄱ 등 켜 줘"), SimpleNamespace(conversation_id="test"),
+            )
+        self.assertEqual([call.kwargs["text"] for call in send.await_args_list], ["거실 등 켜줘", "다락 등 켜줘"])
+        self.assertEqual(result.response.speech["plain"]["speech"], "1번, 완료 2번, 완료")
+
+    def test_shared_power_names_and_particles(self):
+        split = agent_module._power_commands
+        for connector in ("과", "와", "이랑", "랑", "하고"):
+            self.assertEqual(split(f"서재 등{connector} 컴퓨터 켜 줘"), ["서재 등 켜 줘", "컴퓨터 켜 줘"])
+        self.assertEqual(split("컴퓨터와 TV 끄고 서재 등 켜줘"), ["컴퓨터 꺼 줘", "TV 꺼 줘", "서재 등 켜줘"])
+        self.assertFalse(split("나와 너 켜 줘", ("나와 너",)))
+        self.assertEqual(split("나와 너하고 컴퓨터 꺼 줘", ("나와 너",)), ["나와 너 꺼 줘", "컴퓨터 꺼 줘"])
+        self.assertFalse(split("내일 서재 등과 컴퓨터 켜 줘"))
+        self.assertFalse(split("컴퓨터와 TV 켜고 싶어"))
+
     async def test_power_commands_partial_failure_no_replay(self):
         self.agent.entry.options[MASTER] = False
         failed = intent.IntentResponse(language="ko")

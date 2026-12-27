@@ -86,17 +86,42 @@ _HISTORY_QUESTION_MARKER = object()
 _WEATHER_QUESTION_MARKER = object()
 
 # Split only complete, immediate Korean power commands. Related files: correction.py, tests/test_correction.py.
-def _power_commands(text: str) -> list[str]:
+def _power_commands(text: str, labels: tuple[str, ...] = ()) -> list[str]:
     text = text.strip().rstrip(".!")
     parts = re.split(r"\s+(켜고|끄고)(?:,\s*|\s+)(?:그리고\s+)?", text)
-    if len(parts) < 3 or not re.fullmatch(r".+?\s+[켜꺼](?:\s*(?:줘|주세요|줘요))?", parts[-1]):
+    if not re.fullmatch(r".+?\s+[켜꺼](?:\s*(?:줘|주세요|줘요))?", parts[-1]):
         return []
     if re.search(r"예약|타이머|알람|\d+시|시\s*에|(?:분|초|시간)\s*(?:뒤|후)|내일|말고|않고|으면|다면|싶|[?？]", text):
         return []
     commands = []
     for target, action in zip(parts[::2], parts[1::2]):
         commands.append(f"{target} {'켜' if action == '켜고' else '꺼'} 줘")
-    return [*commands, parts[-1]]
+    commands.append(parts[-1])
+    expanded = []
+    for command in commands:
+        match = re.fullmatch(r"(.+?)\s+([켜꺼](?:\s*(?:줘|주세요|줘요))?)", command)
+        if match is None:
+            return []
+        targets, action = match.groups()
+        # Protect registered names and aliases before interpreting Korean particles.
+        # Related files: correction.py, tests/test_correction.py.
+        protected = [
+            found.span() for label in labels if label
+            for found in re.finditer(r"(?<!\S)" + re.escape(label) + r"(?=\s|과|와|이랑|랑|하고|$)", targets, re.IGNORECASE)
+        ]
+        boundaries = [
+            found for found in re.finditer(r"(?:이랑|하고|과|와|랑)\s+", targets)
+            if not any(start <= found.start() < end for start, end in protected)
+        ]
+        start = 0
+        for boundary in boundaries:
+            target = targets[start:boundary.start()].strip()
+            if not target:
+                return []
+            expanded.append(f"{target} {action}")
+            start = boundary.end()
+        expanded.append(f"{targets[start:].strip()} {action}")
+    return expanded if len(expanded) > 1 else []
 
 
 # Build local responses and preserve follow-up state. Related files: weather.py, alarm.py, history.py, radio.py, scheduled_control.py.
@@ -341,7 +366,10 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             return _local_response(speech, user_input, chat_log, history_debug, self._add_correction_debug)
         # Reuse the same correction pipeline per clause without replaying the whole request.
         # Related files: correction.py, fallback.py, tests/test_correction.py.
-        commands = _power_commands(user_input.text)
+        labels = ()
+        if re.search(r"(?:과|와|이랑|랑|하고)\s+", user_input.text):
+            labels = tuple(label for target in self._correction_targets() for label in target.labels)
+        commands = _power_commands(user_input.text, labels)
         if commands and alarm_question is None and not weather_query:
             return await self._async_power_commands(user_input, chat_log, commands)
         return await self._async_delegate(user_input, chat_log, history_debug, weather_llm_first and weather_query)
