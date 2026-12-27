@@ -85,21 +85,23 @@ _GOOGLE_TV_QUESTION_MARKER = object()
 _HISTORY_QUESTION_MARKER = object()
 _WEATHER_QUESTION_MARKER = object()
 
-# Split only complete, immediate Korean power commands. Related files: correction.py, tests/test_correction.py.
+# Split immediate Korean power and open/close commands. Related files: correction.py, tests/test_correction.py.
 def _power_commands(text: str, labels: tuple[str, ...] = ()) -> list[str]:
     text = text.strip().rstrip(".!")
-    parts = re.split(r"\s+(켜고|끄고)(?:,\s*|\s+)(?:그리고\s+)?", text)
-    if not re.fullmatch(r".+?\s+[켜꺼](?:\s*(?:줘|주세요|줘요))?", parts[-1]):
+    parts = re.split(r"\s+(켜고|끄고|열고|닫고)(?:,\s*|\s+)(?:그리고\s+)?", text)
+    action_pattern = r"(?:켜|꺼|열어|닫아)(?:\s*(?:줘|주세요|줘요))?"
+    if not re.fullmatch(r".+?\s+" + action_pattern, parts[-1]):
         return []
     if re.search(r"예약|타이머|알람|\d+시|시\s*에|(?:분|초|시간)\s*(?:뒤|후)|내일|말고|않고|으면|다면|싶|[?？]", text):
         return []
     commands = []
     for target, action in zip(parts[::2], parts[1::2]):
-        commands.append(f"{target} {'켜' if action == '켜고' else '꺼'} 줘")
+        ending = {"켜고": "켜", "끄고": "꺼", "열고": "열어", "닫고": "닫아"}[action]
+        commands.append(f"{target} {ending} 줘")
     commands.append(parts[-1])
     expanded = []
     for command in commands:
-        match = re.fullmatch(r"(.+?)\s+([켜꺼](?:\s*(?:줘|주세요|줘요))?)", command)
+        match = re.fullmatch(r"(.+?)\s+(" + action_pattern + r")", command)
         if match is None:
             return []
         targets, action = match.groups()
