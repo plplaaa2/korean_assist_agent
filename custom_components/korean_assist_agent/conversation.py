@@ -6,7 +6,7 @@ from functools import partial
 from time import monotonic
 
 from homeassistant.components import conversation
-from homeassistant.components.conversation.chat_log import AssistantContent
+from homeassistant.components.conversation.chat_log import AssistantContent, async_get_chat_log
 from homeassistant.components.conversation.default_agent import DefaultAgent
 from homeassistant.components.conversation.trace import (
     ConversationTraceEventType,
@@ -16,7 +16,8 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import area_registry, device_registry, entity_registry, floor_registry, intent
+from homeassistant.helpers import area_registry, device_registry, entity_registry, floor_registry, intent, llm
+from homeassistant.helpers.chat_session import async_get_chat_session
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .alarm import AlarmQuestion, async_alarm_response
@@ -36,6 +37,7 @@ from .correction import (
 )
 from .fallback import async_fallback_agents, is_weather_query
 from .history import HistoryQuestion, async_history_response
+from .llm_api import KoreanAssistAPI
 from .google_tv import GoogleTVQuestion, async_google_tv_response
 from .radio import RadioQuestion, async_radio_response
 from .scheduled_control import ScheduleQuestion, async_scheduled_control_response
@@ -85,20 +87,29 @@ _GOOGLE_TV_QUESTION_MARKER = object()
 _HISTORY_QUESTION_MARKER = object()
 _WEATHER_QUESTION_MARKER = object()
 
-# Split immediate Korean power and open/close commands. Related files: correction.py, tests/test_correction.py.
+# Split immediate action variations while preserving per-clause correction.
+# Related files: correction.py, tests/test_correction.py.
 def _power_commands(text: str, labels: tuple[str, ...] = ()) -> list[str]:
     text = text.strip().rstrip(".!")
-    parts = re.split(r"\s+(켜고|끄고|열고|닫고)(?:,\s*|\s+)(?:그리고\s+)?", text)
-    action_pattern = r"(?:켜|꺼|열어|닫아)(?:\s*(?:줘|주세요|줘요))?"
-    if not re.fullmatch(r".+?\s+" + action_pattern, parts[-1]):
-        return []
-    if re.search(r"예약|타이머|알람|\d+시|시\s*에|(?:분|초|시간)\s*(?:뒤|후)|내일|말고|않고|으면|다면|싶|[?？]", text):
+    action_pattern = r"(?:켜|꺼|열어|닫아)(?:\s*(?:줘요|주세요|줘|줄래))?"
+    if re.search(r"예약|타이머|알람|\d+시|시\s*에|(?:분|초|시간)\s*(?:뒤|후)|내일|말고|않|말아|말라|으면|다면|싶|[?？]", text):
         return []
     commands = []
-    for target, action in zip(parts[::2], parts[1::2]):
-        ending = {"켜고": "켜", "끄고": "꺼", "열고": "열어", "닫고": "닫아"}[action]
-        commands.append(f"{target} {ending} 줘")
-    commands.append(parts[-1])
+    text = re.sub(
+        r"(\s+(?:켜고|끄고|열고|닫고|(?:켜|꺼|열어|닫아)\s*주고))(?:,\s*|\s+)그리고\s+",
+        r"\1 ", text,
+    )
+    for sentence in re.split(r"\s+그리고\s+", text):
+        parts = re.split(
+            r"\s+(켜고|끄고|열고|닫고|(?:켜|꺼|열어|닫아)\s*주고)(?:,\s*|\s+)",
+            sentence,
+        )
+        for target, action in zip(parts[::2], parts[1::2]):
+            ending = {"켜고": "켜", "끄고": "꺼", "열고": "열어", "닫고": "닫아"}.get(action)
+            if ending is None:
+                ending = re.sub(r"\s*주고$", "", action)
+            commands.append(f"{target} {ending} 줘")
+        commands.append(parts[-1])
     expanded = []
     for command in commands:
         match = re.fullmatch(r"(.+?)\s+(" + action_pattern + r")", command)
@@ -109,10 +120,10 @@ def _power_commands(text: str, labels: tuple[str, ...] = ()) -> list[str]:
         # Related files: correction.py, tests/test_correction.py.
         protected = [
             found.span() for label in labels if label
-            for found in re.finditer(r"(?<!\S)" + re.escape(label) + r"(?=\s|과|와|이랑|랑|하고|$)", targets, re.IGNORECASE)
+            for found in re.finditer(r"(?<!\S)" + re.escape(label) + r"(?=\s|,|과|와|이랑|랑|하고|$)", targets, re.IGNORECASE)
         ]
         boundaries = [
-            found for found in re.finditer(r"(?:이랑|하고|과|와|랑)\s+", targets)
+            found for found in re.finditer(r"(?:이랑|하고|과|와|랑)\s+|,\s*", targets)
             if not any(start <= found.start() < end for start, end in protected)
         ]
         start = 0
@@ -122,7 +133,10 @@ def _power_commands(text: str, labels: tuple[str, ...] = ()) -> list[str]:
                 return []
             expanded.append(f"{target} {action}")
             start = boundary.end()
-        expanded.append(f"{targets[start:].strip()} {action}")
+        target = targets[start:].strip()
+        if not target:
+            return []
+        expanded.append(f"{target} {action}")
     return expanded if len(expanded) > 1 else []
 
 
@@ -276,7 +290,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Register the agent as an Assist conversation entity."""
-    async_add_entities([KoreanAssistAgent(entry)])
+    agent = KoreanAssistAgent(entry)
+    async_add_entities([agent])
+    # Register after entity creation and release on entry unload. Related file: llm_api.py.
+    entry.async_on_unload(llm.async_register_api(hass, KoreanAssistAPI(hass, entry, agent)))
 
 
 class KoreanAssistAgent(conversation.ConversationEntity):
@@ -302,6 +319,22 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         chat_log: conversation.ChatLog,
     ) -> conversation.ConversationResult:
         """Reuse the active conversation when delegating the original text."""
+        return await self._async_process_message(user_input, chat_log)
+
+    # Keep tool sessions separate from the calling LLM and disable every LLM route.
+    # Related files: llm_api.py, tests/test_llm_api.py.
+    async def async_process_local(self, user_input):
+        """Execute a tool request using a fresh local-only conversation."""
+        with (
+            async_get_chat_session(self.hass, None, context=user_input.context) as session,
+            async_get_chat_log(self.hass, session, user_input) as chat_log,
+        ):
+            return await self._async_process_message(user_input, chat_log, allow_llm=False)
+
+    # Carry execution policy explicitly so simultaneous requests remain independent.
+    # Related files: llm_api.py, tests/test_llm_api.py.
+    async def _async_process_message(self, user_input, chat_log, *, allow_llm=True):
+        """Run shared local routing with an optional LLM fallback."""
         # Route supported local tools before delegation.
         # Related files: alarm.py, climate.py, scheduled_control.py, local_tools.py.
         providers = self.entry.options.get(LOCAL_TOOL_PROVIDERS, ())
@@ -335,7 +368,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         elif isinstance(alarm_question, WeatherQuestion):
             speech = await async_weather_response(self.hass, user_input, providers, self.entry.options.get("default_weather_provider"), alarm_question)
         # Honor weather LLM priority before the local forecast. Related files: weather.py, fallback.py.
-        weather_llm_first = self.entry.options.get(LLM_FIRST, False) and weather_priority_selected(self.entry.options)
+        weather_llm_first = allow_llm and self.entry.options.get(LLM_FIRST, False) and weather_priority_selected(self.entry.options)
         weather_query = is_weather_query(user_input.text)
         if weather_llm_first and not weather_query:
             weather_query = await async_matches_weather(self.hass, user_input.text)
@@ -369,22 +402,22 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Reuse the same correction pipeline per clause without replaying the whole request.
         # Related files: correction.py, fallback.py, tests/test_correction.py.
         labels = ()
-        if re.search(r"(?:과|와|이랑|랑|하고)\s+", user_input.text):
+        if re.search(r"(?:과|와|이랑|랑|하고)\s+|,", user_input.text):
             labels = tuple(label for target in self._correction_targets() for label in target.labels)
         commands = _power_commands(user_input.text, labels)
         if commands and alarm_question is None and not weather_query:
-            return await self._async_power_commands(user_input, chat_log, commands)
-        return await self._async_delegate(user_input, chat_log, history_debug, weather_llm_first and weather_query)
+            return await self._async_power_commands(user_input, chat_log, commands, allow_llm=allow_llm)
+        return await self._async_delegate(user_input, chat_log, history_debug, weather_llm_first and weather_query, allow_llm=allow_llm)
 
     # Preserve ordered speech and HA target results across independent actions.
     # Related files: correction.py, tests/test_correction.py.
-    async def _async_power_commands(self, user_input, chat_log, commands):
+    async def _async_power_commands(self, user_input, chat_log, commands, *, allow_llm=True):
         response = intent.IntentResponse(language=user_input.language)
         messages, successes, failures, details = [], [], [], []
         completed = 0
         for index, command in enumerate(commands, 1):
             try:
-                result = await self._async_delegate(replace(user_input, text=command), chat_log, batch=True)
+                result = await self._async_delegate(replace(user_input, text=command), chat_log, batch=True, allow_llm=allow_llm)
             except Exception as err:
                 messages.append(f"{index}번 명령의 결과를 확인하지 못했어요.")
                 details.append({"exception": type(err).__name__})
@@ -413,7 +446,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         return conversation.ConversationResult(response, chat_log.conversation_id)
 
     # Delegate a single request with its original context. Related files: correction.py, fallback.py.
-    async def _async_delegate(self, user_input, chat_log, history_debug=None, prefer_weather=False, *, batch=False):
+    async def _async_delegate(self, user_input, chat_log, history_debug=None, prefer_weather=False, *, batch=False, allow_llm=True):
         converse = partial(
             conversation.async_converse,
             self.hass,
@@ -467,6 +500,10 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Delegate failed local requests at most once; never replay partial actions.
         # Related files: fallback.py, correction.py.
         async def finish_local(outcome, route, diagnostics=None):
+            # Tool calls must terminate locally, including recognition failures.
+            # Related file: llm_api.py.
+            if not allow_llm:
+                return finish(outcome, route)
             if outcome.response.response_type != intent.IntentResponseType.ERROR:
                 return finish(outcome, route)
             data = outcome.response.as_dict().get("data", {})
@@ -496,7 +533,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
 
         # Finish weather routing here to avoid a second LLM call. Related file: fallback.py.
         options = self.entry.options
-        if prefer_weather:
+        if prefer_weather and allow_llm:
             providers = options.get(LOCAL_TOOL_PROVIDERS, ())
             selected = options.get(FALLBACK_AGENT)
             reason = "agent_unavailable"

@@ -46,6 +46,32 @@ class _ConversationInput:
     conversation_id: str | None = None
 
 
+# Verify the local-only policy against HA response types when HA is installed.
+# Related files: conversation.py, llm_api.py, test_llm_api.py.
+class LocalOnlyPolicyTests(IsolatedAsyncioTestCase):
+    async def test_tool_failure_cannot_fallback_even_with_weather_priority(self):
+        entry = SimpleNamespace(entry_id="test", options={
+            MASTER: False, NAME: False, FALLBACK_AGENT: "conversation.llm",
+        })
+        agent = KoreanAssistAgent(entry)
+        agent.hass = Mock()
+        response = intent.IntentResponse(language="ko")
+        response.async_set_error(intent.IntentResponseErrorCode.NO_INTENT_MATCH, "처리할 수 없어요.")
+        outcome = agent_module.conversation.ConversationResult(response, "tool-test")
+        with (
+            patch.object(agent_module.conversation, "async_converse", AsyncMock(return_value=outcome)) as send,
+            patch.object(agent_module, "async_fallback_agents") as fallback,
+        ):
+            result = await agent._async_delegate(
+                _ConversationInput("미지원 명령"), SimpleNamespace(conversation_id="tool-test"),
+                prefer_weather=True, allow_llm=False,
+            )
+        self.assertIs(result, outcome)
+        send.assert_awaited_once()
+        self.assertIsNone(send.await_args.kwargs["agent_id"])
+        fallback.assert_not_called()
+
+
 class SpacingTests(TestCase):
     # Keep all-target recovery constrained to failed position guesses and unchanged scope.
     # Related file: conversation.py.
@@ -308,13 +334,20 @@ class CorrectionTests(IsolatedAsyncioTestCase):
                 return_value=SimpleNamespace(response=response, continue_conversation=False),
             )) as send,
         ):
-            result = await self.agent._async_handle_message(
-                _ConversationInput("거실ㄹ 커튼 열고 다락ㄱ 커튼 닫아 줘"), SimpleNamespace(conversation_id="test"),
-            )
-        self.assertEqual(len(send.await_args_list), 2)
-        self.assertTrue(send.await_args_list[0].kwargs["text"].startswith("거실 커튼 열어"))
-        self.assertTrue(send.await_args_list[1].kwargs["text"].startswith("다락 커튼 닫아"))
-        self.assertEqual(result.response.speech["plain"]["speech"], "1번, 완료 2번, 완료")
+            for text in (
+                "거실ㄹ 커튼 열고 다락ㄱ 커튼 닫아 줘",
+                "거실ㄹ 커튼 열어 주고 다락ㄱ 커튼 닫아 줘",
+                "거실ㄹ 커튼 열어 줘 그리고 다락ㄱ 커튼 닫아 줘",
+            ):
+                with self.subTest(text=text):
+                    send.reset_mock()
+                    result = await self.agent._async_handle_message(
+                        _ConversationInput(text), SimpleNamespace(conversation_id="test"),
+                    )
+                    self.assertEqual(len(send.await_args_list), 2)
+                    self.assertTrue(send.await_args_list[0].kwargs["text"].startswith("거실 커튼 열어"))
+                    self.assertTrue(send.await_args_list[1].kwargs["text"].startswith("다락 커튼 닫아"))
+                    self.assertEqual(result.response.speech["plain"]["speech"], "1번, 완료 2번, 완료")
 
     def test_open_close_command_boundaries(self):
         split = agent_module._power_commands
@@ -329,6 +362,28 @@ class CorrectionTests(IsolatedAsyncioTestCase):
         self.assertFalse(split("내일 커튼 열고 블라인드 닫아 줘"))
         self.assertFalse(split("커튼 열고 닫아 줘"))
         self.assertFalse(split("열고 닫아 커튼 열어 줘", ("열고 닫아 커튼",)))
+
+    # Cover punctuation, polite requests, and incomplete or negative instructions.
+    # Related file: conversation.py.
+    def test_compound_variations(self):
+        split = agent_module._power_commands
+        for text, expected in (
+            ("컴퓨터 켜고 그리고 커튼 닫아 줘", ["컴퓨터 켜 줘", "커튼 닫아 줘"]),
+            ("컴퓨터 켜 주고 TV 꺼 주세요", ["컴퓨터 켜 줘", "TV 꺼 주세요"]),
+            ("커튼 닫아주고 조명 켜 줘요", ["커튼 닫아 줘", "조명 켜 줘요"]),
+            ("컴퓨터, TV, 서재 등 켜 주세요", ["컴퓨터 켜 주세요", "TV 켜 주세요", "서재 등 켜 주세요"]),
+            ("커튼과 블라인드 열어 줄래", ["커튼 열어 줄래", "블라인드 열어 줄래"]),
+            ("컴퓨터 켜 줘 그리고 커튼 닫아 줘", ["컴퓨터 켜 줘", "커튼 닫아 줘"]),
+        ):
+            self.assertEqual(split(text), expected)
+        self.assertFalse(split("컴퓨터, TV 켜 줘", ("컴퓨터, TV",)))
+        self.assertEqual(split("컴퓨터, TV, 조명 켜 줘", ("컴퓨터, TV",)), ["컴퓨터, TV 켜 줘", "조명 켜 줘"])
+        for text in (
+            "컴퓨터 켜지 말고 TV 꺼 줘", "컴퓨터 켜지 않고 TV 꺼 줘",
+            "컴퓨터 켜 줘 그리고", "컴퓨터,, TV 켜 줘", "컴퓨터, 켜 줘",
+            "5분 후 컴퓨터, TV 켜 줘",
+        ):
+            self.assertFalse(split(text), text)
 
     async def corrected(self, original, fixed, before, after):
         previews = {original: before, fixed: after}

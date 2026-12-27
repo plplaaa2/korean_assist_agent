@@ -1,7 +1,7 @@
 # Korean Assist Agent for Home Assistant
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/integration)
-![version](https://img.shields.io/badge/version-v1.0.4-blue.svg?style=for-the-badge)
+![version](https://img.shields.io/badge/version-v1.0.5-blue.svg?style=for-the-badge)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Me-F16061?style=for-the-badge&logo=ko-fi)](https://ko-fi.com/plplaaa2)
 
 **Korean Assist Agent**는 한국어 음성 명령을 자동 교정하여 Home Assistant Local Assist Agent에 전달하고 기본 대화에서 지원 안 되는 기능을 추가한 대화 에이전트입니다.
@@ -51,6 +51,21 @@ HACS에 정식 등록된 후에는 HACS에서 **Korean Assist Agent**를 검색�
 **주의:** 기기 이름이 영역 이름과 겹치는 경우, 예를 들어 거실의 기기를 `거실 등`으로 설정한 경우에는 발화가 특정 기기가 아닌 영역 전체에 대한 명령으로 해석될 수 있습니다. 이때 해당 영역에 노출된 여러 조명이나 기기가 함께 켜지거나 꺼질 수 있으므로 이름과 음성 명령의 동작을 확인하세요.
 
 ## 사용 방법
+
+### LLM의 Assist Tools로 연결하기
+
+LLM에 기기 목록을 전달하는 대신, 한국어 명령을 Korean Assist Agent에 맡길 수 있습니다. 사용자 정의 Assist API 선택을 지원하는 LLM 통합이 필요합니다.
+
+1. Korean Assist Agent를 설치·설정하고 제어할 기기를 Assist에 노출합니다. 날씨·알람 등 추가 기능을 사용하려면 위의 로컬 도구 제공자도 설정합니다.
+2. 사용할 LLM 통합의 설정에서 **Assist Tools 또는 제어 API 선택 항목**을 엽니다. 항목 이름은 LLM 통합에 따라 다를 수 있습니다.
+3. **`Korean Assist Agent: 설정 이름`**을 선택합니다. 기본 Assist 제어 API를 대신하는 구성이면 기존 기본 Assist API 선택을 해제합니다.
+4. Korean Assist Agent의 **구성 → LLM 폴백**에서 해당 LLM 에이전트를 선택합니다. 음성 도우미의 대화 에이전트는 Korean Assist Agent로 유지하면 기본 명령은 로컬에서 처리하고, 처리하지 못한 요청만 LLM에 전달합니다.
+
+LLM이 제어가 필요하다고 판단하면 `korean_assist_command` 도구로 “서재 등 꺼줘”, “거실 조명 상태 알려줘” 같은 짧은 한국어 구어체 명령을 전달합니다. 도구 호출은 선택한 Korean Assist Agent의 교정·로컬 도구 설정을 사용하며, 다시 LLM으로 폴백하지 않습니다. 처리에 필요한 정보가 부족하면 LLM이 사용자에게 확인한 뒤 완전한 명령으로 다시 요청합니다.
+
+이 전용 API는 기기 목록을 프롬프트에 포함하지 않습니다. LLM 통합의 별도 설정이나 다른 API에서 기기 정보를 추가하면 해당 정보는 계속 전달될 수 있습니다. 대상은 Assist에 노출된 기기에서 찾으므로, 실제 기기·영역 이름을 포함해 말해 주세요.
+
+LLM을 대화 에이전트로 직접 선택한 구성에서도 같은 도구를 사용할 수 있습니다. 이 경우 모든 요청을 LLM이 먼저 받습니다.
 
 에이전트 옵션, 로컬 도구 설정과 음성 명령 예시, 이어 말하기 및 문제 해결 방법은 [사용 가이드](USAGE.md)에서 확인하세요.
 
