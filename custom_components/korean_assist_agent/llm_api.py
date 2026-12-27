@@ -8,9 +8,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import intent, llm
 
 DOMAIN = "korean_assist_agent"
+# Prefer short spoken commands without expanding target names or action phrases.
+# Related files: conversation.py, tests/test_llm_api.py.
 API_PROMPT = (
     "Use korean_assist_command for Korean Home Assistant control and state queries. "
-    "Pass a concise Korean command preserving the user's target names and requested action. "
+    "Pass a short, colloquial Korean command, such as '서재 등 꺼줘'. "
+    "Preserve the user's target names and requested action. Keep already short commands unchanged; "
+    "do not expand them with formal wording or extra phrases such as '의 전원을'. "
     "Do not invent device names. If clarification is needed, ask the user and send a "
     "complete command with their answer. Never replay successful parts of a partial result. "
     "The tool runs locally and cannot consult an LLM."
@@ -43,7 +47,10 @@ class KoreanAssistCommand(llm.Tool):
 
     name = "korean_assist_command"
     integration = DOMAIN
-    description = "Execute a Korean home control or state query using the local Korean Assist Agent."
+    description = (
+        "Execute local home control or state queries. The command must be short, colloquial Korean, "
+        "such as '서재 등 꺼줘'. Preserve target names and avoid formal or expanded wording."
+    )
     parameters = pr.Schema({pr.Required("command"): pr.All(str, pr.Length(min=1, max=2000))})
 
     def __init__(self, agent):
