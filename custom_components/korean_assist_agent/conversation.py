@@ -85,20 +85,29 @@ _GOOGLE_TV_QUESTION_MARKER = object()
 _HISTORY_QUESTION_MARKER = object()
 _WEATHER_QUESTION_MARKER = object()
 
-# Split immediate Korean power and open/close commands. Related files: correction.py, tests/test_correction.py.
+# Split immediate action variations while preserving per-clause correction.
+# Related files: correction.py, tests/test_correction.py.
 def _power_commands(text: str, labels: tuple[str, ...] = ()) -> list[str]:
     text = text.strip().rstrip(".!")
-    parts = re.split(r"\s+(켜고|끄고|열고|닫고)(?:,\s*|\s+)(?:그리고\s+)?", text)
-    action_pattern = r"(?:켜|꺼|열어|닫아)(?:\s*(?:줘|주세요|줘요))?"
-    if not re.fullmatch(r".+?\s+" + action_pattern, parts[-1]):
-        return []
-    if re.search(r"예약|타이머|알람|\d+시|시\s*에|(?:분|초|시간)\s*(?:뒤|후)|내일|말고|않고|으면|다면|싶|[?？]", text):
+    action_pattern = r"(?:켜|꺼|열어|닫아)(?:\s*(?:줘요|주세요|줘|줄래))?"
+    if re.search(r"예약|타이머|알람|\d+시|시\s*에|(?:분|초|시간)\s*(?:뒤|후)|내일|말고|않|말아|말라|으면|다면|싶|[?？]", text):
         return []
     commands = []
-    for target, action in zip(parts[::2], parts[1::2]):
-        ending = {"켜고": "켜", "끄고": "꺼", "열고": "열어", "닫고": "닫아"}[action]
-        commands.append(f"{target} {ending} 줘")
-    commands.append(parts[-1])
+    text = re.sub(
+        r"(\s+(?:켜고|끄고|열고|닫고|(?:켜|꺼|열어|닫아)\s*주고))(?:,\s*|\s+)그리고\s+",
+        r"\1 ", text,
+    )
+    for sentence in re.split(r"\s+그리고\s+", text):
+        parts = re.split(
+            r"\s+(켜고|끄고|열고|닫고|(?:켜|꺼|열어|닫아)\s*주고)(?:,\s*|\s+)",
+            sentence,
+        )
+        for target, action in zip(parts[::2], parts[1::2]):
+            ending = {"켜고": "켜", "끄고": "꺼", "열고": "열어", "닫고": "닫아"}.get(action)
+            if ending is None:
+                ending = re.sub(r"\s*주고$", "", action)
+            commands.append(f"{target} {ending} 줘")
+        commands.append(parts[-1])
     expanded = []
     for command in commands:
         match = re.fullmatch(r"(.+?)\s+(" + action_pattern + r")", command)
@@ -109,10 +118,10 @@ def _power_commands(text: str, labels: tuple[str, ...] = ()) -> list[str]:
         # Related files: correction.py, tests/test_correction.py.
         protected = [
             found.span() for label in labels if label
-            for found in re.finditer(r"(?<!\S)" + re.escape(label) + r"(?=\s|과|와|이랑|랑|하고|$)", targets, re.IGNORECASE)
+            for found in re.finditer(r"(?<!\S)" + re.escape(label) + r"(?=\s|,|과|와|이랑|랑|하고|$)", targets, re.IGNORECASE)
         ]
         boundaries = [
-            found for found in re.finditer(r"(?:이랑|하고|과|와|랑)\s+", targets)
+            found for found in re.finditer(r"(?:이랑|하고|과|와|랑)\s+|,\s*", targets)
             if not any(start <= found.start() < end for start, end in protected)
         ]
         start = 0
@@ -122,7 +131,10 @@ def _power_commands(text: str, labels: tuple[str, ...] = ()) -> list[str]:
                 return []
             expanded.append(f"{target} {action}")
             start = boundary.end()
-        expanded.append(f"{targets[start:].strip()} {action}")
+        target = targets[start:].strip()
+        if not target:
+            return []
+        expanded.append(f"{target} {action}")
     return expanded if len(expanded) > 1 else []
 
 
@@ -369,7 +381,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Reuse the same correction pipeline per clause without replaying the whole request.
         # Related files: correction.py, fallback.py, tests/test_correction.py.
         labels = ()
-        if re.search(r"(?:과|와|이랑|랑|하고)\s+", user_input.text):
+        if re.search(r"(?:과|와|이랑|랑|하고)\s+|,", user_input.text):
             labels = tuple(label for target in self._correction_targets() for label in target.labels)
         commands = _power_commands(user_input.text, labels)
         if commands and alarm_question is None and not weather_query:
