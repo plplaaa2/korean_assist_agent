@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock
@@ -86,6 +87,9 @@ def load_tool():
         "intent": NS(IntentResponseType=Code),
         "llm": NS(API=API, Tool=object, APIInstance=lambda **kw: NS(**kw), ToolResult=ToolResult),
     }
+    # Use production option keys while keeping HA imports out of isolated tests.
+    # Related files: settings.py, llm_api.py.
+    namespace.update({key: value for key, value in run_path(str(ROOT / "settings.py")).items() if key.isupper()})
     exec(compile(tree, str(ROOT / "llm_api.py"), "exec"), namespace)
     return NS(**namespace)
 
@@ -132,7 +136,8 @@ def load_agent():
 class ToolTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.module = load_tool()
-        self.agent = NS(entity_id="conversation.korean", async_process_local=AsyncMock(return_value=result()))
+        self.agent = NS(entity_id="conversation.korean", entry=NS(options={}),
+                        async_process_local=AsyncMock(return_value=result()))
         self.tool = self.module.KoreanAssistCommand(self.agent)
         self.context = NS(context=object(), device_id="device", language="en")
 
@@ -148,6 +153,48 @@ class ToolTests(IsolatedAsyncioTestCase):
         self.assertNotIn("light.", instance.api_prompt)
         self.assertNotIn("거실", instance.api_prompt)
         self.assertIs(instance.tools[0].agent, self.agent)
+
+    # Advertise only opted-in families, without leaking provider or entity names.
+    # Related files: llm_api.py, settings.py.
+    async def test_selected_tool_summaries_are_compact_and_deduplicated(self):
+        self.agent.entry.options[self.module.LOCAL_TOOL_PROVIDERS] = [
+            self.module.ALARM_PROVIDER, self.module.ALARM_PROVIDER,
+            "assist_weather_private_city_one", "assist_weather_private_city_two",
+            "naver_weather_private_location", "korea_radio_hacs_private_one",
+            "korea_radio_hacs_private_two", "unknown_private_provider", None, {},
+        ]
+        api = self.module.KoreanAssistAPI(object(), NS(entry_id="one", title="One"), self.agent)
+        instance = await api.async_get_api_instance(self.context)
+        summary = instance.api_prompt.removeprefix(self.module.API_PROMPT)
+        for name in ("Assist Alarm:", "Assist Weather:", "Naver Weather:", "Korea Radio:"):
+            self.assertEqual(summary.count(name), 1)
+        for name in ("Assist Climate:", "Assist History:", "Assist Google TV:", "Assist Scheduled Control:"):
+            self.assertNotIn(name, summary)
+        self.assertNotIn("private", summary)
+        self.assertLess(len(summary), 400)
+        self.assertEqual(len(instance.tools), 1)
+
+    async def test_all_supported_selections_and_settings_refresh(self):
+        api = self.module.KoreanAssistAPI(object(), NS(entry_id="one", title="One"), self.agent)
+        for provider, label in (
+            (self.module.ALARM_PROVIDER, "Assist Alarm:"),
+            (self.module.CLIMATE_PROVIDER, "Assist Climate:"),
+            (self.module.SCHEDULED_CONTROL_PROVIDER, "Assist Scheduled Control:"),
+            (self.module.HISTORY_PROVIDER, "Assist History:"),
+            (self.module.GOOGLE_TV_PROVIDER, "Assist Google TV:"),
+            ("assist_weather_one", "Assist Weather:"),
+            ("naver_weather_one", "Naver Weather:"),
+            ("korea_radio_hacs_one", "Korea Radio:"),
+        ):
+            with self.subTest(provider=provider):
+                self.agent.entry.options = {self.module.LOCAL_TOOL_PROVIDERS: [provider]}
+                instance = await api.async_get_api_instance(self.context)
+                self.assertIn(label, instance.api_prompt)
+                self.assertEqual(instance.api_prompt.count("Selected local tools"), 1)
+        for selection in ([], (), None, "assist_alarms", {}, ["unknown", None]):
+            self.agent.entry.options = {self.module.LOCAL_TOOL_PROVIDERS: selection}
+            instance = await api.async_get_api_instance(self.context)
+            self.assertEqual(instance.api_prompt, self.module.API_PROMPT)
 
     async def test_context_and_sanitized_result(self):
         outcome = await self.call("  거실 등 켜 줘  ")

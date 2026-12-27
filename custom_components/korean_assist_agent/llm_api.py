@@ -7,6 +7,15 @@ from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import intent, llm
 
+from .settings import (
+    ALARM_PROVIDER,
+    CLIMATE_PROVIDER,
+    GOOGLE_TV_PROVIDER,
+    HISTORY_PROVIDER,
+    LOCAL_TOOL_PROVIDERS,
+    SCHEDULED_CONTROL_PROVIDER,
+)
+
 DOMAIN = "korean_assist_agent"
 # Prefer short spoken commands without expanding target names or action phrases.
 # Related files: conversation.py, tests/test_llm_api.py.
@@ -19,6 +28,41 @@ API_PROMPT = (
     "complete command with their answer. Never replay successful parts of a partial result. "
     "The tool runs locally and cannot consult an LLM."
 )
+
+
+# Describe only locally routed capabilities, without provider labels or device data.
+# Related files: settings.py, config_flow.py, conversation.py, tests/test_llm_api.py.
+_LOCAL_TOOL_SUMMARIES = {
+    ALARM_PROVIDER: "Assist Alarm: set/list alarms, cancel one-time alarms, silence ringing",
+    CLIMATE_PROVIDER: "Assist Climate: set HVAC mode and check mode support",
+    SCHEDULED_CONTROL_PROVIDER: "Assist Scheduled Control: schedule/list/reschedule/cancel one-time power and cover actions",
+    HISTORY_PROVIDER: "Assist History: recent state changes and connectivity history",
+    GOOGLE_TV_PROVIDER: "Assist Google TV: playback, apps, inputs and power",
+    "assist_weather_": "Assist Weather: current weather and forecasts",
+    "naver_weather_": "Naver Weather: current weather and forecasts",
+    "korea_radio_hacs_": "Korea Radio: radio playback and stop",
+}
+_LOCAL_TOOL_PREFIXES = ("assist_weather_", "naver_weather_", "korea_radio_hacs_")
+
+
+def selected_tool_summary(options) -> str:
+    """Summarize selected tool families once in a fixed order."""
+    providers = options.get(LOCAL_TOOL_PROVIDERS, ())
+    if not isinstance(providers, (list, tuple)):
+        return ""
+    selected = set()
+    for provider in providers:
+        if not isinstance(provider, str):
+            continue
+        if provider in _LOCAL_TOOL_SUMMARIES and provider not in _LOCAL_TOOL_PREFIXES:
+            selected.add(provider)
+        else:
+            selected.update(prefix for prefix in _LOCAL_TOOL_PREFIXES if provider.startswith(prefix))
+    summaries = [text for key, text in _LOCAL_TOOL_SUMMARIES.items() if key in selected]
+    return (
+        " Selected local tools (use korean_assist_command): " + "; ".join(summaries) + "."
+        if summaries else ""
+    )
 
 
 # Bind each API to one configured agent without enumerating entities or areas.
@@ -34,8 +78,11 @@ class KoreanAssistAPI(llm.API):
         self.agent = agent
 
     async def async_get_api_instance(self, llm_context):
+        # Read current options for every request, including tool selection changes.
+        # Related files: settings.py, config_flow.py, tests/test_llm_api.py.
+        prompt = API_PROMPT + selected_tool_summary(self.agent.entry.options)
         return llm.APIInstance(
-            api=self, api_prompt=API_PROMPT, llm_context=llm_context,
+            api=self, api_prompt=prompt, llm_context=llm_context,
             tools=[KoreanAssistCommand(self.agent)],
         )
 
