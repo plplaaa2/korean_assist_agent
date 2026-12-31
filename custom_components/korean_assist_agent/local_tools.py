@@ -8,6 +8,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 
+# Measure fixed stages without request values. Related file: performance.py.
+from .performance import timed
 from .correction import Target, area_candidate, name_slot_candidate
 from .settings import (
     AREA,
@@ -125,6 +127,8 @@ def _resolve_local_name(
     return [target for target in devices if target.identity == identity]
 
 
+# Include executor waits and execution. Related file: performance.py.
+@timed("local_tool_execute")
 async def async_call_local_tool(
     hass: HomeAssistant,
     request: ConversationInput,

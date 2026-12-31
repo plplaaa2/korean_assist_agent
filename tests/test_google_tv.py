@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 package = types.ModuleType("google_tv_test_package")
 package.__path__ = []
 sys.modules[package.__name__] = package
-for module_name in ("settings", "correction"):
+for module_name in ("performance", "settings", "correction"):
     module_spec = importlib.util.spec_from_file_location(
         f"{package.__name__}.{module_name}",
         Path(__file__).parents[1] / f"custom_components/korean_assist_agent/{module_name}.py",
@@ -97,10 +97,10 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         call = AsyncMock(return_value={"status": "playback_requested"})
         router.async_call_local_tool = call
         request = types.SimpleNamespace(text="넷플릭스에서 장송의 프리렌 재생해줄래")
-        recognize = router.recognize_extended
+        recognize = router._recognize
         def miss_original(text, app_names=()):
             return None if text == request.text else recognize(text, app_names)
-        with patch.object(router, "recognize_extended", side_effect=miss_original):
+        with patch.object(router, "_recognize", side_effect=miss_original):
             self.assertIsNone(await router.async_google_tv_response(hass, request, list, options={settings.MASTER: False}))
             self.assertIsNone(await router.async_google_tv_response(hass, request, list, options={settings.MASTER: True, settings.SPACING: False}))
             call.assert_not_awaited()
@@ -115,6 +115,20 @@ class GoogleTVTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(router.recognize_google_tv("TV 완전히 꺼줘")[0], "assist_google_tv__shutdown_tv")
         for text in ("거실 TV 꺼줘", "TV 앱 꺼줘", "TV 완전히 켜줘", "라디오 꺼줘"):
             self.assertIsNone(router.recognize_google_tv(text))
+
+    # Count real parser calls for misses and both command branches. Related file: google_tv.py.
+    async def test_single_recognition_per_text(self):
+        for text in ("거실 불 꺼줘", "구글 TV 홈으로 가줘", "거실 TV 꺼줘"):
+            with self.subTest(text=text), patch.object(router, "_recognize", wraps=router._recognize) as recognize:
+                router._recognize_request(text)
+                recognize.assert_called_once_with(text, ())
+        request = types.SimpleNamespace(text="거실 조명 켜줄래")
+        with patch.object(router, "_recognize", return_value=None) as recognize:
+            self.assertIsNone(await router.async_google_tv_response(
+                hass, request, list, options={settings.MASTER: True, settings.SPACING: True}))
+            texts = [call.args[0] for call in recognize.call_args_list]
+            self.assertEqual(len(texts), len(set(texts)))
+            self.assertEqual(len(texts), 2)
 
     async def test_dispatches_with_original_request_and_validates_status(self):
         call = AsyncMock(return_value=types.SimpleNamespace(data={"status": "home_navigation_requested"}))

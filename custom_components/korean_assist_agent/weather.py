@@ -13,6 +13,8 @@ from hassil import Intents, recognize
 from homeassistant.helpers import entity_registry, llm
 from homeassistant.util import dt as dt_util
 
+# Measure fixed stages without request values. Related file: performance.py.
+from .performance import recognize_local, timed
 from .local_tools import async_call_local_tool
 from .responses import load_responses, response
 
@@ -52,7 +54,7 @@ def _forecast_date(value):
 
 async def async_matches_weather(hass, text):
     """Recognize local weather requests for LLM priority routing."""
-    return await hass.async_add_executor_job(_recognize, text) is not None
+    return await recognize_local(hass, "recognition_weather", _recognize, text) is not None
 
 
 # Format tomorrow's Celsius temperatures without implying missing values.
@@ -291,9 +293,11 @@ def _assist_today_speech(data):
 
 # Match provider labels and entity aliases before invoking the weather tool.
 # Related files: config_flow.py, local_tools.py.
+# Include executor waits and execution. Related file: performance.py.
+@timed("route_weather")
 async def async_weather_response(hass, request, providers, default_provider=None, question=None):
     if question is None:
-        match = await hass.async_add_executor_job(_recognize, request.text)
+        match = await recognize_local(hass, "recognition_weather", _recognize, request.text)
         if match is None:
             return None
         slots = {entity.name: entity.value for entity in match.entities_list}
@@ -304,7 +308,7 @@ async def async_weather_response(hass, request, providers, default_provider=None
         await hass.async_add_executor_job(load_responses)
         if text in ("취소", "그만", "아니", "됐어", "그만해"):
             return response("weather", "conversation_cancelled")
-        if await hass.async_add_executor_job(_recognize, text) is not None:
+        if await recognize_local(hass, "recognition_weather", _recognize, text) is not None:
             return await async_weather_response(hass, request, providers, default_provider)
         if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
             return None

@@ -15,6 +15,8 @@ from homeassistant.components.conversation import ConversationInput
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+# Measure fixed stages without request values. Related file: performance.py.
+from .performance import recognize_local, timed
 from .alarm import _recognize_alarm, alarm_clock
 from .correction import Target, parse_korean_integer
 from .local_tools import async_call_local_tool, corrected_local_targets, local_target_labels
@@ -148,6 +150,8 @@ def _job_matches(job: dict, request: ScheduleRequest, device: Target, now: datet
 
 
 # Apply configured correction to the target only. Related files: local_tools.py, conversation.py.
+# Include executor waits and execution. Related file: performance.py.
+@timed("route_schedule")
 async def async_scheduled_control_response(
     hass: HomeAssistant, request: ConversationInput, targets: Callable[[], list[Target]],
     options: Mapping[str, Any], question: ScheduleQuestion | None = None,
@@ -165,7 +169,7 @@ async def async_scheduled_control_response(
         if question.field == "target":
             parsed = replace(parsed, target=text)
         else:
-            match = await hass.async_add_executor_job(_recognize_alarm, f"{text} 알람 설정")
+            match = await recognize_local(hass, "recognition_scheduled_control", _recognize_alarm, f"{text} 알람 설정")
             slots = {entity.name: entity.value for entity in match.entities_list} if match else {}
             try:
                 clock = alarm_clock(slots) if "hour" in slots else None
@@ -177,7 +181,7 @@ async def async_scheduled_control_response(
                 return ScheduleQuestion(response("scheduled_control", "retry_time"), parsed, "time", 1)
             parsed = replace(parsed, clock=clock, day_offset=slots.get("day"))
     else:
-        match = await hass.async_add_executor_job(_recognize_schedule, request.text)
+        match = await recognize_local(hass, "recognition_scheduled_control", _recognize_schedule, request.text)
         parsed = None
     try:
         if question is None:
@@ -190,7 +194,7 @@ async def async_scheduled_control_response(
                 name for _, names in local_target_labels(snapshot, _POWER_DOMAINS | _COVER_DOMAINS)
                 for name in names
             }
-            candidates = await hass.async_add_executor_job(_explicit_requests, request.text, labels)
+            candidates = await recognize_local(hass, "recognition_scheduled_control", _explicit_requests, request.text, labels)
             if len(candidates) > 1:
                 return response("scheduled_control", "multiple_requests")
             parsed = next(iter(candidates), parsed)

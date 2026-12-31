@@ -11,6 +11,8 @@ import yaml
 from hassil import Intents, recognize
 from homeassistant.util import dt as dt_util
 
+# Measure fixed stages without request values. Related file: performance.py.
+from .performance import recognize_local, timed
 from .local_tools import async_call_local_tool, corrected_local_targets
 from .responses import load_responses, response
 from .settings import HISTORY_PROVIDER, MASTER, SPACING, SWITCH_DEFAULTS
@@ -182,13 +184,15 @@ async def _find_change(hass, request, entity_id, mode, wanted, supported_states)
 
 # Resolve one exposed entity and render its most recent state change.
 # Related files: correction.py, local_tools.py, conversation.py.
+# Include executor waits and execution. Related file: performance.py.
+@timed("route_history")
 async def async_history_response(hass, request, targets, options, diagnostics=None, question=None):
     if question is not None:
         text = request.text.strip()
         await hass.async_add_executor_job(load_responses)
         if text in ("취소", "그만", "아니", "됐어", "그만해"):
             return response("history", "conversation_cancelled")
-        if await hass.async_add_executor_job(_recognize, text) is not None:
+        if await recognize_local(hass, "recognition_history", _recognize, text) is not None:
             return await async_history_response(hass, request, targets, options, diagnostics)
         if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
             return None
@@ -197,7 +201,7 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
         name = question.intent
         slots = {**question.slots, "target": text}
     else:
-        match = await hass.async_add_executor_job(_recognize, request.text)
+        match = await recognize_local(hass, "recognition_history", _recognize, request.text)
         corrected_text = request.text
     corrected_candidates = None
     if match is None and question is None:
@@ -206,7 +210,7 @@ async def async_history_response(hass, request, targets, options, diagnostics=No
         if not _CLOSE_TIME_QUESTION.search(request.text):
             return None
         corrected_text = _MISHEARD_CLOSE.sub("닫혔어", request.text)
-        match = await hass.async_add_executor_job(_recognize, corrected_text)
+        match = await recognize_local(hass, "recognition_history", _recognize, corrected_text)
         if diagnostics is not None:
             diagnostics.append({"stage": "history_correction", "corrected_text": corrected_text, "reason": "candidate_unrecognized"})
         if match is None or match.intent.name != "KoreanAssistHistoryState":

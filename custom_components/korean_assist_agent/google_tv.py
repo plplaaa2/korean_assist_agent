@@ -10,6 +10,8 @@ import yaml
 from hassil import Intents, recognize
 from hassil.intents import TextSlotList
 
+# Measure fixed stages without request values. Related file: performance.py.
+from .performance import recognize_local, timed
 from .correction import area_candidate, normalize_request_ending
 from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
 from .responses import load_responses, response
@@ -65,7 +67,11 @@ def recognize_google_tv(text, app_names=()):
 # Parse explicit provider and action names and preserve any requested target.
 # Related files: conversation.py, tests/test_google_tv.py.
 def recognize_extended(text, app_names=()):
-    match = _recognize(text, app_names)
+    return _extended_from_match(_recognize(text, app_names))
+
+
+# Share the parsed result. Related file: tests/test_google_tv.py.
+def _extended_from_match(match):
     if not match:
         return None
     intent = match.intent.name
@@ -117,6 +123,13 @@ def recognize_extended(text, app_names=()):
         value = "live_tv" if value == "생방송" else re.sub(r"\s+", " ", value.upper()).strip()
         return "assist_google_tv_apps", "assist_google_tv__select_input", {"input": value}, "input_selected", target
     return None
+
+
+# Recognize each text once. Related file: tests/test_google_tv.py.
+def _recognize_request(text, app_names=()):
+    match = _recognize(text, app_names)
+    command = _COMMANDS.get(match.intent.name) if match else None
+    return command, _extended_from_match(match) if command is None else None
 
 
 # Read configured app names without copying provider configuration or credentials.
@@ -320,6 +333,8 @@ async def _playback_targets(hass, request, provider, target_label, targets, *,
 
 # Invoke the registered provider with the original request context.
 # Related files: local_tools.py, tests/test_google_tv.py.
+# Include executor waits and execution. Related file: performance.py.
+@timed("route_tv")
 async def async_google_tv_response(hass, request, targets, question=None, *, options=None):
     """Return None for other commands and avoid exposing provider errors."""
     await hass.async_add_executor_job(load_responses)
@@ -332,15 +347,13 @@ async def async_google_tv_response(hass, request, targets, question=None, *, opt
     except Exception as error:
         _LOGGER.debug("Google TV app list unavailable (%s)", type(error).__name__)
         app_labels = ()
-    command = await hass.async_add_executor_job(recognize_google_tv, text, app_labels)
-    extended = await hass.async_add_executor_job(recognize_extended, text, app_labels) if command is None else None
+    command, extended = await recognize_local(hass, "recognition_google_tv", _recognize_request, text, app_labels)
     # Retry only request-ending normalization; it leaves the action and all preceding slots intact.
     # Related files: correction.py, sentences/ko/google_tv/, tests/test_google_tv.py.
     if not command and not extended and options.get(MASTER, SWITCH_DEFAULTS[MASTER]) and options.get(SPACING, SWITCH_DEFAULTS[SPACING]):
         normalized = normalize_request_ending(text)
         if normalized != text:
-            command = await hass.async_add_executor_job(recognize_google_tv, normalized, app_labels)
-            extended = await hass.async_add_executor_job(recognize_extended, normalized, app_labels) if command is None else None
+            command, extended = await recognize_local(hass, "recognition_google_tv", _recognize_request, normalized, app_labels)
     continuing = bool(question and not command and not extended)
     if continuing:
         if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
