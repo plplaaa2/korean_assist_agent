@@ -12,6 +12,8 @@ from hassil import Intents, recognize
 from homeassistant.components.conversation import ConversationInput
 from homeassistant.core import HomeAssistant
 
+# Measure fixed stages without request values. Related file: performance.py.
+from .performance import recognize_local, timed
 from .correction import Target
 from .local_tools import async_call_local_tool, corrected_local_targets
 from .responses import load_responses, response
@@ -35,12 +37,14 @@ def _recognize_climate(text: str):
 
 
 # Apply configured correction to the target only. Related files: local_tools.py, conversation.py.
+# Include executor waits and execution. Related file: performance.py.
+@timed("route_climate")
 async def async_climate_response(
     hass: HomeAssistant, request: ConversationInput, targets: Callable[[], list[Target]],
     options: Mapping[str, Any],
 ) -> str | None:
     """Call the matched tool once and leave unrelated requests to the normal agent."""
-    match = await hass.async_add_executor_job(_recognize_climate, request.text)
+    match = await recognize_local(hass, "recognition_climate", _recognize_climate, request.text)
     if match is None:
         return None
     await hass.async_add_executor_job(load_responses)

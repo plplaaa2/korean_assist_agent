@@ -10,6 +10,8 @@ import yaml
 from hassil import Intents, recognize
 from homeassistant.helpers import device_registry
 
+# Measure fixed stages without request values. Related file: performance.py.
+from .performance import recognize_local, timed
 from .local_tools import async_call_local_tool, corrected_local_targets, matching_local_targets
 from .correction import area_candidate
 from .responses import load_responses, response
@@ -109,10 +111,12 @@ async def _stop_radio(hass, request, targets, options, target=None, question=Non
 
 # Require one provider and one exposed target before playback.
 # Related files: local_tools.py, conversation.py, responses/ko/radio.yaml.
+# Include executor waits and execution. Related file: performance.py.
+@timed("route_radio")
 async def async_radio_response(hass, request, providers, targets, options, question=None):
     await hass.async_add_executor_job(load_responses)
     if question is None:
-        match = await hass.async_add_executor_job(_recognize_radio, request.text)
+        match = await recognize_local(hass, "recognition_radio", _recognize_radio, request.text)
         if match is None:
             # Keep explicit radio playback out of the default media search intent.
             # Related files: conversation.py, responses/ko/radio.yaml.
@@ -138,7 +142,7 @@ async def async_radio_response(hass, request, providers, targets, options, quest
             return response("radio", "conversation_cancelled")
         # Give a complete new request precedence over the pending answer.
         # Related files: conversation.py, sentences/ko/radio/.
-        full = await hass.async_add_executor_job(_recognize_radio, text)
+        full = await recognize_local(hass, "recognition_radio", _recognize_radio, text)
         if full is not None:
             return await async_radio_response(hass, request, providers, targets, options)
         if re.search(r"(?:켜|꺼|열어|닫아|틀어|멈춰|알려|보여)(?:\s*(?:줘|주세요|줄래))?$", text):
@@ -147,7 +151,7 @@ async def async_radio_response(hass, request, providers, targets, options, quest
             return await _stop_radio(hass, request, targets, options, text, question)
         channel, channel_name, target = question.channel, question.channel_name, question.target
         if question.field == "channel":
-            match = await hass.async_add_executor_job(_recognize_radio, f"{text} 틀어줘")
+            match = await recognize_local(hass, "recognition_radio", _recognize_radio, f"{text} 틀어줘")
             if match is not None and all(entity.name == "channel" for entity in match.entities_list):
                 channel_entity = next((entity for entity in match.entities_list if entity.name == "channel"), None)
                 if channel_entity is not None:

@@ -13,6 +13,8 @@ from homeassistant.components.conversation import ConversationInput
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+# Measure fixed stages without request values. Related file: performance.py.
+from .performance import recognize_local, timed
 from .local_tools import async_call_local_tool
 from .responses import load_responses, response
 from .settings import ALARM_PROVIDER
@@ -174,13 +176,15 @@ async def _async_cancel_alarm(
     return response("alarm", "cancelled", time=_job_time(job))
 
 
+# Include executor waits and execution. Related file: performance.py.
+@timed("route_alarm")
 async def async_alarm_response(
     hass: HomeAssistant, request: ConversationInput, question: AlarmQuestion | None = None,
 ) -> str | AlarmQuestion | None:
     """Return speech for owned alarm requests, or None for other requests."""
     await hass.async_add_executor_job(load_responses)
     if question is None:
-        match = await hass.async_add_executor_job(_recognize_alarm, request.text)
+        match = await recognize_local(hass, "recognition_alarm", _recognize_alarm, request.text)
         if match is None:
             return None
         name = match.intent.name
@@ -206,7 +210,7 @@ async def async_alarm_response(
             if weekdays:
                 slots["weekdays"] = weekdays
         elif question.field == "hour":
-            match = await hass.async_add_executor_job(_recognize_alarm, f"{text} 알람 설정")
+            match = await recognize_local(hass, "recognition_alarm", _recognize_alarm, f"{text} 알람 설정")
             if match is not None:
                 slots.update({entity.name: entity.value for entity in match.entities_list})
         if question.field not in slots:

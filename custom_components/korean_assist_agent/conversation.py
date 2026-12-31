@@ -38,6 +38,7 @@ from .correction import (
 from .fallback import async_fallback_agents, is_weather_query
 from .history import HistoryQuestion, async_history_response
 from .llm_api import KoreanAssistAPI
+from .performance import clear_previews, preview_scope, recognize_preview, request_timing, timed
 from .google_tv import GoogleTVQuestion, async_google_tv_response
 from .radio import RadioQuestion, async_radio_response
 from .scheduled_control import ScheduleQuestion, async_scheduled_control_response
@@ -333,6 +334,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
 
     # Carry execution policy explicitly so simultaneous requests remain independent.
     # Related files: llm_api.py, tests/test_llm_api.py.
+    @request_timing
     async def _async_process_message(self, user_input, chat_log, *, allow_llm=True):
         """Run shared local routing with an optional LLM fallback."""
         # Route supported local tools before delegation.
@@ -446,6 +448,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         return conversation.ConversationResult(response, chat_log.conversation_id)
 
     # Delegate a single request with its original context. Related files: correction.py, fallback.py.
+    @preview_scope
     async def _async_delegate(self, user_input, chat_log, history_debug=None, prefer_weather=False, *, batch=False, allow_llm=True):
         converse = partial(
             conversation.async_converse,
@@ -469,11 +472,14 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         async def traced_converse(*, text: str, agent_id: str | None = None, stage: str | None = None):
             if stage is None:
                 stage = "llm" if agent_id else ("local_original" if not steps else "local_retry")
+            clear_previews()
             try:
-                outcome = await converse(text=text, agent_id=agent_id)
+                outcome = await timed("llm" if agent_id else "local_execute")(converse)(text=text, agent_id=agent_id)
             except Exception as err:
                 steps.append({"stage": stage, "input": text, "exception": type(err).__name__})
                 raise
+            finally:
+                clear_previews()
             data = outcome.response.as_dict()
             steps.append({
                 "stage": stage,
@@ -594,7 +600,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 check_names = options.get(NAME, SWITCH_DEFAULTS[NAME]) or options.get(AREA, SWITCH_DEFAULTS[AREA])
                 has_action_candidate = spacing_enabled and bool(request_ending_candidates(local_input.text))
                 if check_names or has_action_candidate:
-                    original = await default_agent.async_debug_recognize(local_input) or {}
+                    original = await recognize_preview(default_agent, local_input) or {}
                 # Prefer a full registered name before ranking only the unresolved fragment.
                 # Related files: correction.py, settings.py.
                 split_targets = (
@@ -672,7 +678,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 user_input.text, self._correction_targets()
             )
             if candidate:
-                preview = await default_agent.async_debug_recognize(
+                preview = await recognize_preview(default_agent,
                     replace(
                         user_input, text=candidate,
                         agent_id=conversation.HOME_ASSISTANT_AGENT,
@@ -731,7 +737,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             return None
         local_input = replace(user_input, agent_id=conversation.HOME_ASSISTANT_AGENT)
         for corrected, expected in candidates:
-            preview = await agent.async_debug_recognize(replace(local_input, text=corrected)) or {}
+            preview = await recognize_preview(agent, replace(local_input, text=corrected)) or {}
             intent_name = preview.get("intent", {}).get("name")
             # Keep full previews inside opt-in diagnostics, never the default log.
             # Related files: correction.py, README.md.
@@ -773,7 +779,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
                 continue
 
             if original is None:
-                original = await agent.async_debug_recognize(local_input) or {}
+                original = await recognize_preview(agent, local_input) or {}
             entry["original_preview"] = original
             if split_entity_id is not None:
                 original_slots = _slot_values(original)
@@ -845,7 +851,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
     ) -> str | None:
         if not timer.candidates:
             return None
-        original = await agent.async_debug_recognize(user_input) or {}
+        original = await recognize_preview(agent, user_input) or {}
         original_intent = original.get("intent", {}).get("name")
         if (
             original_intent not in (None, timer.intent)
@@ -860,7 +866,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             original_values.pop("name")
         units = {"hours", "minutes", "seconds"}
         for text in timer.candidates:
-            preview = await agent.async_debug_recognize(replace(user_input, text=text)) or {}
+            preview = await recognize_preview(agent, replace(user_input, text=text)) or {}
             if (
                 preview.get("intent", {}).get("name") != timer.intent
                 or not preview.get("match") or preview.get("unmatched_slots")
@@ -898,7 +904,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             return None
 
         if original is None:
-            original = await default_agent.async_debug_recognize(user_input) or {}
+            original = await recognize_preview(default_agent, user_input) or {}
         # Retry an unresolved floor as an area only in homes without floors.
         # Related files: correction.py, settings.py, tests/test_correction.py.
         floor = original.get("unmatched_slots", {}).get("floor")
@@ -914,7 +920,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             # Related file: correction.py.
             for text, expected in self._target_ending_candidates(user_input.text):
                 normalized_input = replace(user_input, text=text)
-                preview = await default_agent.async_debug_recognize(normalized_input) or {}
+                preview = await recognize_preview(default_agent, normalized_input) or {}
                 intent_name = preview.get("intent", {}).get("name")
                 if retry_area:
                     missing = preview.get("unmatched_slots", {})
@@ -1042,7 +1048,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         for text in candidates:
             if text == user_input.text:
                 continue
-            preview = await agent.async_debug_recognize(replace(user_input, text=text)) or {}
+            preview = await recognize_preview(agent, replace(user_input, text=text)) or {}
             values = _slot_values(preview)
             state = values.get("state")
             verified = bool(
@@ -1111,7 +1117,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         for text, expected in candidates:
             if text == user_input.text or (expected is not None and intent_name not in expected):
                 continue
-            preview = await agent.async_debug_recognize(replace(user_input, text=text)) or {}
+            preview = await recognize_preview(agent, replace(user_input, text=text)) or {}
             if first_preview is None:
                 first_preview = (text, preview, False)
             if not _preserves_recognition(original, preview, corrected_slots, absorbed=absorbed_slots):

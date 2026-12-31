@@ -98,7 +98,8 @@ def load_agent():
     tree = ast.parse((ROOT / "conversation.py").read_text(encoding="utf-8"))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "KoreanAssistAgent")
     methods = {"_async_handle_message", "async_process_local", "_async_process_message",
-               "_async_power_commands", "_async_delegate"}
+               "_async_power_commands", "_async_delegate", "_async_check_correction",
+               "_async_preview_normalized_request"}
     cls.bases, cls.decorator_list = [], []
     cls.body = [node for node in cls.body if isinstance(node, ast.AsyncFunctionDef) and node.name in methods]
     module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), cls], type_ignores=[])
@@ -114,6 +115,9 @@ def load_agent():
         "weather_priority_selected": lambda _: True, "re": __import__("re"),
         "_power_commands": lambda *_: [],
     }
+    # Execute real request timing and cache scopes in the isolated harness. Related file: performance.py.
+    namespace.update({key: value for key, value in run_path(str(ROOT / "performance.py")).items()
+                      if key in {"request_timing", "preview_scope", "timed", "clear_previews", "recognize_preview"}})
     for key in ("LOCAL_TOOL_PROVIDERS", "DEBUG", "LLM_FIRST", "MASTER", "NAME", "FALLBACK_AGENT",
                 "ALARM_PROVIDER", "SCHEDULED_CONTROL_PROVIDER", "CLIMATE_PROVIDER", "HISTORY_PROVIDER",
                 "GOOGLE_TV_PROVIDER", "_TARGET_RETRY_MARKER"):
@@ -241,6 +245,27 @@ class PolicyTests(IsolatedAsyncioTestCase):
         self.agent, self.ns = load_agent()
         self.request = Request("처리 불가 명령")
         self.log = NS(conversation_id="local", content=[], turn_start=0)
+
+    # Exercise both production correction passes with the same failed candidate.
+    # Related files: conversation.py, performance.py.
+    async def test_correction_passes_share_previews_only_until_execution(self):
+        self.ns.update({"AREA": "AREA", "SPACING": "SPACING",
+                        "timer_request_correction": lambda *args, **kwargs: None,
+                        "request_ending_candidates": lambda text: [("후보 문장", None)],
+                        "_slot_values": lambda recognition: {}})
+        self.ns["SWITCH_DEFAULTS"].update({"AREA": True, "SPACING": True})
+        self.agent.entry.options.update({"MASTER": True, "NAME": True, "AREA": True, "SPACING": True})
+        local = self.ns["DefaultAgent"]()
+        local.async_debug_recognize = AsyncMock(return_value={})
+        self.ns["conversation"].async_get_agent.return_value = local
+        self.ns["conversation"].async_converse.return_value = result()
+        self.agent._exact_split_name_targets = Mock(return_value=set())
+        self.agent._target_ending_candidates = lambda text: [("후보 문장", None)]
+        self.agent._async_preview_named_state = AsyncMock(return_value=None)
+        for count in (2, 4):
+            await self.agent._async_delegate(self.request, self.log, allow_llm=False)
+            self.assertEqual(local.async_debug_recognize.await_count, count)
+        self.assertEqual(self.ns["conversation"].async_converse.await_count, 2)
 
     async def test_local_miss_never_calls_llm_even_when_weather_preferred(self):
         send = self.ns["conversation"].async_converse
