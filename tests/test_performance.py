@@ -163,3 +163,62 @@ class PerformanceTests(IsolatedAsyncioTestCase):
             self.assertEqual(await run(), "private")
         self.assertEqual(log.call_args.args[2]["recognition_tv"]["count"], 1)
         self.assertNotIn("private", str(log.call_args))
+
+    # Sync functions must keep their return type and exception behavior. Related file: conversation.py.
+    async def test_sync_timing_counts_returns_and_failures(self):
+        @timed("target_collection")
+        def collect(value):
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        marker = object()
+        self.assertIs(collect(marker), marker)
+
+        @request_timing
+        async def run():
+            self.assertIs(collect(marker), marker)
+            with self.assertRaises(ValueError):
+                collect(ValueError("private exception"))
+        with patch.object(PERFORMANCE["_LOGGER"], "info") as log:
+            await run()
+        self.assertEqual(log.call_args.args[2]["target_collection"]["count"], 2)
+        self.assertGreaterEqual(log.call_args.args[2]["target_collection"]["ms"], 0)
+        self.assertNotIn("private", str(log.call_args))
+
+    async def test_sync_timing_isolates_concurrent_requests(self):
+        @timed("name_candidates")
+        def rank():
+            return "private target"
+
+        @request_timing
+        async def run(count):
+            for _ in range(count):
+                self.assertEqual(rank(), "private target")
+                await asyncio.sleep(0)
+        with patch.object(PERFORMANCE["_LOGGER"], "info") as log:
+            await asyncio.gather(run(1), run(3))
+        self.assertEqual(sorted(call.args[2]["name_candidates"]["count"] for call in log.call_args_list), [1, 3])
+        self.assertNotIn("private", str(log.call_args_list))
+
+    # Model HA's sync executor submission separately from the work completing later.
+    # Related file: performance.py.
+    async def test_sync_executor_submission_includes_future_wait(self):
+        clock = [0.0]
+
+        def executor(function, *args):
+            loop = asyncio.get_running_loop()
+            future = loop.create_future()
+            def finish():
+                clock[0] = 0.25
+                future.set_result(function(*args))
+            loop.call_soon(finish)
+            return future
+
+        @request_timing
+        async def run():
+            return await PERFORMANCE["recognize_local"](
+                SimpleNamespace(async_add_executor_job=executor), "recognition_tv", lambda: "done")
+        with patch.dict(request_timing.__globals__, perf_counter=lambda: clock[0]), patch.object(PERFORMANCE["_LOGGER"], "info") as log:
+            self.assertEqual(await run(), "done")
+        self.assertEqual(log.call_args.args[2]["recognition_tv"]["ms"], 250)

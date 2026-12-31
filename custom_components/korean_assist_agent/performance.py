@@ -4,6 +4,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import fields, is_dataclass
 from functools import wraps
+from inspect import iscoroutinefunction
 import logging
 from time import perf_counter
 
@@ -12,10 +13,24 @@ _TIMINGS = ContextVar("korean_assist_timings", default=None)
 _PREVIEWS = ContextVar("korean_assist_previews", default=None)
 
 
-# Record only fixed stage names and numbers, including failures and cancellation.
+# Record fixed stages for sync and async functions without changing their call style.
 # Related files: conversation.py, alarm.py, climate.py, weather.py, history.py.
 def timed(stage):
     def decorate(function):
+        if not iscoroutinefunction(function):
+            @wraps(function)
+            def wrapped_sync(*args, **kwargs):
+                timings = _TIMINGS.get()
+                if timings is None:
+                    return function(*args, **kwargs)
+                started = perf_counter()
+                try:
+                    return function(*args, **kwargs)
+                finally:
+                    entry = timings.setdefault(stage, {"count": 0, "ms": 0.0})
+                    entry["count"] += 1
+                    entry["ms"] += (perf_counter() - started) * 1000
+            return wrapped_sync
         @wraps(function)
         async def wrapped(*args, **kwargs):
             timings = _TIMINGS.get()
@@ -74,7 +89,12 @@ def clear_previews():
 # Include executor queue time and count every local parser invocation.
 # Related files: alarm.py, climate.py, scheduled_control.py, weather.py, history.py, radio.py, google_tv.py.
 async def recognize_local(hass, stage, function, *args):
-    return await timed(stage)(hass.async_add_executor_job)(function, *args)
+    # HA can submit through a synchronous callback returning a Future: time the await too.
+    # Related file: tests/test_performance.py.
+    @timed(stage)
+    async def recognize():
+        return await hass.async_add_executor_job(function, *args)
+    return await recognize()
 
 
 # Include every input field and agent identity; protect cached values from mutation.

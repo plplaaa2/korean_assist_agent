@@ -412,17 +412,23 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         return await self._async_delegate(user_input, chat_log, history_debug, weather_llm_first and weather_query, allow_llm=allow_llm)
 
     # Preserve ordered speech and HA target results across independent actions.
-    # Related files: correction.py, tests/test_correction.py.
+    # Keep command outcomes separate from entity results, including unknown execution.
+    # Related files: llm_api.py, tests/test_llm_api.py, tests/test_correction.py.
     async def _async_power_commands(self, user_input, chat_log, commands, *, allow_llm=True):
         response = intent.IntentResponse(language=user_input.language)
         messages, successes, failures, details = [], [], [], []
-        completed = 0
+        counts = dict.fromkeys(
+            ("success", "partial_success", "failed", "needs_clarification", "unknown"), 0,
+        )
+        outcomes = []
         for index, command in enumerate(commands, 1):
             try:
                 result = await self._async_delegate(replace(user_input, text=command), chat_log, batch=True, allow_llm=allow_llm)
             except Exception as err:
-                messages.append(f"{index}번 명령의 결과를 확인하지 못했어요.")
+                messages.append(f"{index}번 명령의 결과를 확인하지 못했어요. 자동으로 다시 실행하지 마세요.")
                 details.append({"exception": type(err).__name__})
+                counts["unknown"] += 1
+                outcomes.append({"index": index, "status": "unknown"})
                 continue
             child = result.response
             successes.extend(child.success_results)
@@ -430,21 +436,32 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             plain = child.speech.get("plain", {})
             extra = plain.get("extra_data")
             details.append(extra.get("korean_assist_agent", {}) if isinstance(extra, dict) else {})
+            failed = child.response_type == intent.IntentResponseType.ERROR
+            status = (
+                "unknown" if failed and child.error_code == intent.IntentResponseErrorCode.UNKNOWN else
+                "partial_success" if child.success_results and (failed or child.failed_results or result.continue_conversation) else
+                "needs_clarification" if result.continue_conversation else
+                "failed" if failed or child.failed_results else "success"
+            )
+            counts[status] += 1
+            outcomes.append({"index": index, "status": status})
+            if status == "unknown":
+                messages.append(f"{index}번 명령의 결과를 확인하지 못했어요. 자동으로 다시 실행하지 마세요.")
+                continue
             if result.continue_conversation:
                 messages.append(f"{index}번 명령은 따로 다시 말해 주세요.")
                 continue
-            failed = child.response_type == intent.IntentResponseType.ERROR
-            if not failed:
-                completed += 1
             message = plain.get("speech") or ("실패했어요." if failed else "완료했어요.")
             messages.append(f"{index}번, {message}")
         speech = " ".join(messages)
         response.async_set_results(successes, failures)
-        if completed or successes:
+        if counts["success"] or counts["partial_success"] or successes:
             response.async_set_speech(speech)
         else:
             response.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, speech)
-        self._add_correction_debug(response, {"commands": details})
+        self._add_correction_debug(response, {
+            "commands": details, "command_counts": counts, "command_results": outcomes,
+        })
         return conversation.ConversationResult(response, chat_log.conversation_id)
 
     # Delegate a single request with its original context. Related files: correction.py, fallback.py.
@@ -674,7 +691,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         # Recover an exact state query after a recognition miss.
         # Related file: correction.py.
         if options.get(NAME, SWITCH_DEFAULTS[NAME]) and isinstance(default_agent, DefaultAgent):
-            candidate, entity_id, reason = exact_state_candidate(
+            candidate, entity_id, reason = timed("name_candidates")(exact_state_candidate)(
                 user_input.text, self._correction_targets()
             )
             if candidate:
@@ -818,7 +835,8 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         return None
 
     # Reassemble adjacent slots only when they name an exposed entity in the recognized area.
-    # Related files: correction.py, settings.py.
+    # Include exact compound-name evaluation in candidate timing. Related files: correction.py, performance.py.
+    @timed("name_candidates")
     def _exact_split_name_targets(self, text: str, original: dict) -> set[str]:
         intent_name = original.get("intent", {}).get("name")
         unmatched = original.get("unmatched_slots", {})
@@ -1032,7 +1050,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             return None
         name, states = query
         targets = self._scoped_targets(self._correction_targets(), original_slots, "HassGetState")
-        correction = name_slot_candidate(
+        correction = timed("name_candidates")(name_slot_candidate)(
             user_input.text, name, targets, similarity_score(self.entry.options, NAME_THRESHOLD), allow_exact=True,
         )
         diagnostics: dict[str, object] = {
@@ -1093,7 +1111,9 @@ class KoreanAssistAgent(conversation.ConversationEntity):
         *,
         absorbed_slots: frozenset[str] = frozenset(),
     ) -> tuple[object, str | None, dict, bool]:
-        correction = name_slot_candidate(user_input.text, name_input, names, threshold, allow_exact=True)
+        correction = timed("name_candidates")(name_slot_candidate)(
+            user_input.text, name_input, names, threshold, allow_exact=True,
+        )
         if not correction.candidate:
             return correction, None, {}, False
         text, candidate, verified = await self._async_preview_corrected_slots(
@@ -1161,7 +1181,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             if target.kind == "area"
             and (intent_name != "HassClimateGetTemperature" or target.has_temperature)
         ]
-        correction, area = area_candidate(
+        correction, area = timed("area_candidates")(area_candidate)(
             user_input.text, unmatched["area"], eligible, threshold, allow_exact="name" in unmatched,
         )
         diagnostics: dict[str, object] = {**correction.details, "intent": intent_name}
@@ -1176,7 +1196,7 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             names = self._scoped_targets(targets, {**slots, "area": area.identity}, intent_name)
             if intent_name == "HassTurnOn" and original.get("sentence_template") in _SCENE_TEMPLATES:
                 names = [target for target in names if "scene" in target.domains]
-            name_correction = name_slot_candidate(
+            name_correction = timed("name_candidates")(name_slot_candidate)(
                 corrected, unmatched["name"], names, similarity_score(self.entry.options, NAME_THRESHOLD),
                 allow_exact=True,
             )
@@ -1298,7 +1318,9 @@ class KoreanAssistAgent(conversation.ConversationEntity):
             extra_data = {"original": existing, **correction_data}
         response.async_set_speech(plain_speech.get("speech", ""), extra_data=extra_data)
 
+    # Account for registry/state scans in every local target consumer. Related file: performance.py.
     @callback
+    @timed("target_collection")
     def _correction_targets(self) -> list[Target]:
         """Collect exposed names and capabilities of registered areas."""
         entities = entity_registry.async_get(self.hass)

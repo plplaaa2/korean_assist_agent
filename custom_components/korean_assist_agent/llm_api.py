@@ -140,4 +140,33 @@ class KoreanAssistCommand(llm.Tool):
         }
         if response.error_code:
             data["error_code"] = response.error_code.value
+        # Compound errors may have no failed entity: use command outcomes without fabricating entities.
+        # Related files: conversation.py, tests/test_llm_api.py.
+        extra = response.speech.get("plain", {}).get("extra_data")
+        metadata = extra.get("korean_assist_agent", {}) if isinstance(extra, dict) else {}
+        counts = metadata.get("command_counts") if isinstance(metadata, dict) else None
+        keys = ("success", "partial_success", "failed", "needs_clarification", "unknown")
+        if (
+            isinstance(counts, dict)
+            and all(type(counts.get(key)) is int and counts[key] >= 0 for key in keys)
+            and sum(counts[key] for key in keys)
+        ):
+            data["command_counts"] = {key: counts[key] for key in keys}
+            known_success = counts["success"] or counts["partial_success"]
+            if counts["unknown"]:
+                status = "execution_unknown"
+                data.update(error_code="execution_unknown", retry_allowed=False)
+            elif known_success and (
+                counts["partial_success"] or counts["failed"] or counts["needs_clarification"]
+            ):
+                status = "partial_success"
+            elif counts["failed"]:
+                status = "error"
+            elif counts["needs_clarification"]:
+                status = "needs_clarification"
+                data.pop("error_code", None)
+            else:
+                status = "success"
+            data["status"] = status
+            return llm.ToolResult(data=data, error=status in ("error", "execution_unknown"))
         return llm.ToolResult(data=data, error=failed and not partial)

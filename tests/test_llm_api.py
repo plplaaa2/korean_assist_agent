@@ -15,7 +15,7 @@ from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import probatio as pr
 
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1] / "custom_components/korean_assist_ag
 
 class Code(StrEnum):
     ERROR = "error"
+    UNKNOWN = "unknown"
     FAILED_TO_HANDLE = "failed_to_handle"
     NO_INTENT_MATCH = "no_intent_match"
 
@@ -65,8 +66,10 @@ class Response:
     def async_set_results(self, successes, failures):
         self.success_results, self.failed_results = successes, failures
 
-    def async_set_speech(self, speech):
+    def async_set_speech(self, speech, *, extra_data=None):
         self.speech = {"plain": {"speech": speech}}
+        if extra_data is not None:
+            self.speech["plain"]["extra_data"] = extra_data
 
     def async_set_error(self, code, speech):
         self.response_type, self.error_code = Code.ERROR, code
@@ -99,12 +102,13 @@ def load_agent():
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "KoreanAssistAgent")
     methods = {"_async_handle_message", "async_process_local", "_async_process_message",
                "_async_power_commands", "_async_delegate", "_async_check_correction",
-               "_async_preview_normalized_request"}
+               "_async_preview_normalized_request", "_summary_debug", "_add_correction_debug",
+               "_correction_targets", "_async_try_name_correction", "_async_preview_area"}
     cls.bases, cls.decorator_list = [], []
-    cls.body = [node for node in cls.body if isinstance(node, ast.AsyncFunctionDef) and node.name in methods]
+    cls.body = [node for node in cls.body if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)) and node.name in methods]
     module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), cls], type_ignores=[])
     namespace = {
-        "replace": replace, "partial": partial, "monotonic": lambda: 0,
+        "replace": replace, "partial": partial, "monotonic": lambda: 0, "callback": lambda function: function,
         "AssistantContent": type("AssistantContent", (), {}), "DefaultAgent": type("DefaultAgent", (), {}),
         "intent": NS(IntentResponseType=Code, IntentResponse=Response, IntentResponseErrorCode=Code),
         "conversation": NS(ConversationResult=result, HOME_ASSISTANT_AGENT="homeassistant",
@@ -133,7 +137,7 @@ def load_agent():
     agent.entry = NS(entry_id="entry", options={"MASTER": False, "NAME": False,
                        "FALLBACK_AGENT": "conversation.llm", "LLM_FIRST": True})
     agent._correction_targets = Mock(return_value=[])
-    agent._add_correction_debug = Mock()
+    agent._add_correction_debug = Mock(wraps=agent._add_correction_debug)
     return agent, namespace
 
 
@@ -359,6 +363,125 @@ class PolicyTests(IsolatedAsyncioTestCase):
         self.assertEqual(apis, {})
         await namespace["async_setup_entry"](self.agent.hass, entry, add)
         self.assertEqual(len(apis), 1)
+
+
+# Verify aggregate metadata through the real LLM adapter, including non-entity failures.
+# Related files: conversation.py, llm_api.py.
+class CompoundOutcomeTests(IsolatedAsyncioTestCase):
+    async def execute(self, children, *, debug=False):
+        agent, namespace = load_agent()
+        agent.entry.options[namespace["DEBUG"]] = debug
+        send = AsyncMock(side_effect=children)
+        agent._async_delegate = send
+        request = Request("private compound text")
+        outcome = await agent._async_power_commands(
+            request, NS(conversation_id="test"), ["private command"] * len(children), allow_llm=False)
+        self.assertEqual(send.await_count, len(children))
+        metadata = outcome.response.speech["plain"]["extra_data"]["korean_assist_agent"]
+        self.assertEqual(sum(metadata["command_counts"].values()), len(children))
+        self.assertEqual([entry["index"] for entry in metadata["command_results"]], list(range(1, len(children) + 1)))
+        tool = load_tool().KoreanAssistCommand(NS(entity_id="test", async_process_local=AsyncMock(return_value=outcome)))
+        tool_result = await tool.async_call(object(), NS(tool_args={"command": "test"}), NS(context=object(), device_id=None))
+        self.assertNotIn("light.private", str(tool_result.data))
+        self.assertNotIn("private exception", str(tool_result.data))
+        return outcome, metadata, tool_result
+
+    async def test_success_and_recognition_failure_are_partial(self):
+        for debug in (False, True):
+            with self.subTest(debug=debug):
+                _, metadata, tool = await self.execute([
+                    result(Response(successes=["light.private"])), result(Response(failed=True)),
+                ], debug=debug)
+                self.assertEqual(tool.data["status"], "partial_success")
+                self.assertFalse(tool.error)
+                self.assertEqual(tool.data["success_count"], 1)
+                self.assertEqual(tool.data["failed_count"], 0)
+                self.assertEqual(tool.data["command_counts"]["failed"], 1)
+                self.assertEqual(metadata["command_results"][1]["status"], "failed")
+
+    async def test_unknown_execution_prevents_automatic_retry(self):
+        handled_error = Response(failed=True)
+        handled_error.error_code = Code.UNKNOWN
+        for children in (
+            [result(Response(successes=["light.private"])), TimeoutError("private exception")],
+            [RuntimeError("private exception"), result()],
+            [RuntimeError("private exception"), TimeoutError("private exception")],
+            [result(), result(handled_error)],
+        ):
+            with self.subTest(children=len(children)):
+                outcome, _, tool = await self.execute(children)
+                self.assertEqual(tool.data["status"], "execution_unknown")
+                self.assertEqual(tool.data["error_code"], "execution_unknown")
+                self.assertFalse(tool.data["retry_allowed"])
+                self.assertTrue(tool.error)
+                self.assertIn("자동으로 다시 실행하지 마세요", outcome.response.speech["plain"]["speech"])
+
+    async def test_all_failed_commands_have_counts_without_entities(self):
+        outcome, _, tool = await self.execute([result(Response(failed=True)), result(Response(failed=True))])
+        self.assertEqual(outcome.response.response_type, Code.ERROR)
+        self.assertEqual(tool.data["status"], "error")
+        self.assertTrue(tool.error)
+        self.assertEqual(tool.data["command_counts"]["failed"], 2)
+        self.assertEqual(tool.data["failed_count"], 0)
+
+    async def test_entity_partial_success_and_successful_queries(self):
+        for partial in (Response(successes=["light.private"], failures=["switch.private"]),
+                        Response(failed=True, successes=["light.private"])):
+            with self.subTest(error_response=partial.response_type):
+                _, _, tool = await self.execute([result(partial), result()])
+                self.assertEqual(tool.data["status"], "partial_success")
+                self.assertEqual(tool.data["command_counts"]["partial_success"], 1)
+                self.assertEqual(tool.data["command_counts"]["success"], 1)
+                self.assertFalse(tool.error)
+        _, _, tool = await self.execute([result(), result()])
+        self.assertEqual(tool.data["status"], "success")
+        self.assertEqual(tool.data["success_count"], 0)
+        self.assertEqual(tool.data["command_counts"]["success"], 2)
+
+    async def test_clarification_is_not_counted_as_completion(self):
+        question = result(continue_conversation=True)
+        _, _, tool = await self.execute([question, question])
+        self.assertEqual(tool.data["status"], "needs_clarification")
+        self.assertEqual(tool.data["command_counts"]["success"], 0)
+        self.assertEqual(tool.data["command_counts"]["needs_clarification"], 2)
+        self.assertFalse(tool.error)
+        self.assertNotIn("error_code", tool.data)
+        _, _, tool = await self.execute([result(), question])
+        self.assertEqual(tool.data["status"], "partial_success")
+        self.assertEqual(tool.data["command_counts"]["needs_clarification"], 1)
+        _, _, tool = await self.execute([result(Response(failed=True)), question])
+        self.assertEqual(tool.data["status"], "error")
+        self.assertTrue(tool.error)
+
+    # Run real collection and candidate methods under the production request timer.
+    # Related files: conversation.py, correction.py, performance.py.
+    async def test_production_collection_and_candidate_stages(self):
+        agent, namespace = load_agent()
+        correction = run_path(str(ROOT / "correction.py"))
+        namespace.update({key: correction[key] for key in ("Target", "name_slot_candidate", "area_candidate")})
+        namespace.update({
+            "entity_registry": NS(async_get=lambda hass: object()),
+            "device_registry": NS(async_get=lambda hass: object()),
+            "area_registry": NS(async_get=lambda hass: NS(async_list_areas=lambda: [])),
+            "_slot_values": lambda preview: {},
+        })
+        agent.hass = NS(states=NS(async_all=lambda: []))
+        agent._scoped_targets = Mock(return_value=[])
+
+        @namespace["request_timing"]
+        async def run():
+            self.assertEqual(type(agent)._correction_targets(agent), [])
+            result = await agent._async_try_name_correction(Request("private text"), None, {}, "private", [], 75)
+            self.assertIsNone(result[0].candidate)
+            result = await agent._async_preview_area(Request("private text"), None,
+                {"unmatched_slots": {"area": "private"}, "intent": {"name": "HassTurnOn"}}, [], 75)
+            self.assertFalse(result.get("verified_area", False))
+        logger = namespace["request_timing"].__globals__["_LOGGER"]
+        with patch.object(logger, "info") as log:
+            await run()
+        for stage in ("target_collection", "name_candidates", "area_candidates"):
+            self.assertEqual(log.call_args.args[2][stage]["count"], 1)
+        self.assertNotIn("private", str(log.call_args))
 
 
 if __name__ == "__main__":
